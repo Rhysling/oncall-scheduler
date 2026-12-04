@@ -79,6 +79,19 @@ oncall-scheduler/
 8. **Dates** are stored as ISO `TEXT` and read as `DateOnly`. There are no time zones anywhere.
 9. **Deployment:** Fly.io, with a volume for SQLite. Backups go through Litestream (or a scheduled snapshot) to Tigris or S3. The app runs behind cookie login for a single admin account.
 10. **API contract:** ASP.NET publishes OpenAPI, and the TypeScript client for `web/` is generated from it.
+11. **Data layer** (`OnCall.Data`): raw SQL over `Microsoft.Data.Sqlite`.
+    - **Migrations:** numbered scripts embedded as `Migrations/NNNN_name.sql`, applied by `Migrator` and recorded in `schema_version`.
+    - **Stores:** `ReferenceStore`, `PreferenceStore`, `RuleStore`, `SettingsStore`, `ScheduleStore`, `CoverageStore` and `SolverRunStore`, each with its own raw SQL. `ProblemLoader` builds a month's `ScheduleProblem`, and `ProblemSnapshot` saves a run's inputs as JSON.
+    - **Rules the database enforces:**
+      - at most one published schedule per month (unique partial index)
+      - a published schedule cannot be deleted or un-published (triggers)
+      - `assignment_change` accepts new rows only (triggers)
+      - holidays must fall Monday–Friday (CHECK)
+      - every JSON column must be valid JSON (CHECK)
+    - **History** comes from the `coverage_of_record` view: actual coverage where recorded, otherwise the published schedule. Pre-go-live history is imported into `actual_coverage` with source `import`.
+    - **Facilities** have an optional active date range. Days outside it, and individual closure dates, need no coverage.
+    - **Loading a month:** `ProblemLoader` reads 12 months back. It leaves out providers inactive throughout that period, and any rule that names them.
+    - **Not yet built:** draft slots have a `pinned` flag, but the solver doesn't yet use pins when re-solving. That comes with the API's re-solve endpoint.
 
 ## 5. Solver model sketch
 

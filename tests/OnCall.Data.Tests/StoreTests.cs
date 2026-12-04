@@ -1,0 +1,290 @@
+using Microsoft.Data.Sqlite;
+using OnCall.Domain;
+
+namespace OnCall.Data.Tests;
+
+public class MigratorTests
+{
+    [Fact]
+    public void Migrations_apply_once_and_record_their_version()
+    {
+        using var t = new TestDb(); // already migrated
+        Assert.Equal(Migrator.All().Max(m => m.Version), Migrator.CurrentVersion(t.Db));
+        Assert.Empty(Migrator.Migrate(t.Db));
+    }
+}
+
+public class ReferenceStoreTests
+{
+    [Fact]
+    public void Providers_can_be_added_updated_and_deleted()
+    {
+        using var t = new TestDb();
+        var id = t.Reference.AddProvider("Alpha", "notes");
+        t.Reference.UpdateProvider(new ProviderRow(id, "Alpha Smith", null));
+        Assert.Equal("Alpha Smith", Assert.Single(t.Reference.Providers()).Name);
+        t.Reference.DeleteProvider(id);
+        Assert.Empty(t.Reference.Providers());
+        Assert.Throws<KeyNotFoundException>(() => t.Reference.DeleteProvider(id));
+    }
+
+    [Fact]
+    public void Provider_names_are_unique_ignoring_case()
+    {
+        using var t = new TestDb();
+        t.Reference.AddProvider("Alpha");
+        Assert.Throws<SqliteException>(() => t.Reference.AddProvider("ALPHA"));
+    }
+
+    [Fact]
+    public void Fte_periods_are_replaced_and_overlaps_rejected()
+    {
+        using var t = new TestDb();
+        var id = t.Reference.AddProvider("Alpha");
+        t.Reference.SetFtePeriods(id, [new FtePeriod(id, new(2026, 1, 1), new(2026, 6, 30), 100), new FtePeriod(id, new(2026, 7, 1), null, 50)]);
+        Assert.Equal(2, t.Reference.FtePeriods(id).Count);
+        Assert.Throws<ArgumentException>(() =>
+            t.Reference.SetFtePeriods(id, [new FtePeriod(id, new(2026, 1, 1), null, 100), new FtePeriod(id, new(2026, 7, 1), null, 50)]));
+        Assert.Equal(2, t.Reference.FtePeriods(id).Count); // unchanged
+    }
+
+    [Fact]
+    public void Database_rejects_weekend_holidays()
+    {
+        using var t = new TestDb();
+        t.Reference.SetHoliday(new DateOnly(2027, 12, 24), "Christmas (observed)"); // Friday
+        Assert.Throws<SqliteException>(() => t.Reference.SetHoliday(new DateOnly(2027, 12, 25), "Christmas")); // Saturday
+        Assert.Single(t.Reference.Holidays(new(2027, 1, 1), new(2027, 12, 31)));
+    }
+
+    [Fact]
+    public void Facility_active_range_and_closures_are_stored()
+    {
+        using var t = new TestDb();
+        var f = t.Reference.AddFacility("North", new(2027, 1, 1), null);
+        t.Reference.SetClosure(f, new(2027, 2, 3), "renovation");
+        var row = Assert.Single(t.Reference.Facilities());
+        Assert.False(row.IsActiveOn(new(2026, 12, 31)));
+        Assert.Equal("renovation", Assert.Single(t.Reference.Closures(new(2027, 2, 1), new(2027, 2, 28))).Reason);
+    }
+}
+
+public class PreferenceStoreTests
+{
+    [Fact]
+    public void Preferences_upsert_and_clear()
+    {
+        using var t = new TestDb();
+        var p = t.Reference.AddProvider("Alpha");
+        var f = t.Reference.AddFacility("North");
+        var d = new DateOnly(2027, 2, 3);
+
+        t.Preferences.SetDatePreference(p, d, DatePreference.Avoid);
+        t.Preferences.SetDatePreference(p, d, DatePreference.Forbidden);
+        Assert.Equal(DatePreference.Forbidden, Assert.Single(t.Preferences.DatePreferences(d, d)).Value);
+        t.Preferences.ClearDatePreference(p, d);
+        Assert.Empty(t.Preferences.DatePreferences(d, d));
+
+        t.Preferences.SetFacilityPreference(p, f, FacilityPreference.Cannot);
+        Assert.Equal(FacilityPreference.Cannot, Assert.Single(t.Preferences.FacilityPreferences()).Value);
+        Assert.Throws<ArgumentOutOfRangeException>(() => t.Preferences.SetFacilityPreference(p, f, 9));
+    }
+}
+
+public class RuleStoreTests
+{
+    [Fact]
+    public void Every_rule_type_round_trips()
+    {
+        using var t = new TestDb();
+        var a = t.Reference.AddProvider("Alpha");
+        var b = t.Reference.AddProvider("Bravo");
+        AdHocRule[] rules =
+        [
+            new DayOfWeekRule(a, new HashSet<DayOfWeek> { DayOfWeek.Monday, DayOfWeek.Friday }, DatePreference.Forbidden)
+                { Id = 0, From = new(2027, 1, 1), To = new(2027, 6, 30), Note = "clinic" },
+            new KeepApartRule(a, b, RuleStrength.Hard, new HashSet<DayOfWeek> { DayOfWeek.Tuesday }) { Id = 0 },
+            new RequiresRule(b, a, RuleStrength.Mild) { Id = 0, Enabled = false },
+            new ConsecutiveDaysRule(null, 3, RuleStrength.Mild) { Id = 0 },
+            new MonthlyLimitRule(a, null, 8, RuleStrength.Strong) { Id = 0 },
+        ];
+        var ids = rules.Select(t.Rules.Add).ToList();
+        var loaded = t.Rules.All();
+
+        Assert.Equal(rules.Length, loaded.Count);
+        for (var i = 0; i < rules.Length; i++)
+        {
+            var expected = rules[i] with { Id = ids[i] };
+            var actual = loaded[i];
+            Assert.Equal(expected.GetType(), actual.GetType());
+            Assert.Equal(AdHocRuleJson.ToStored(expected), AdHocRuleJson.ToStored(actual));
+            Assert.Equal((expected.Id, expected.From, expected.To, expected.Enabled, expected.Note),
+                (actual.Id, actual.From, actual.To, actual.Enabled, actual.Note));
+        }
+    }
+
+    [Fact]
+    public void Rules_can_be_updated_and_deleted()
+    {
+        using var t = new TestDb();
+        var a = t.Reference.AddProvider("Alpha");
+        var id = t.Rules.Add(new ConsecutiveDaysRule(null, 3, RuleStrength.Mild) { Id = 0 });
+        t.Rules.Update(new MonthlyLimitRule(a, 2, null, RuleStrength.Hard) { Id = id });
+        Assert.IsType<MonthlyLimitRule>(Assert.Single(t.Rules.All()));
+        t.Rules.Delete(id);
+        Assert.Empty(t.Rules.All());
+    }
+}
+
+public class SettingsStoreTests
+{
+    [Fact]
+    public void Weights_default_until_set_and_missing_keys_keep_defaults()
+    {
+        using var t = new TestDb();
+        Assert.Equal(ScoringWeights.Default, t.Settings.Weights());
+
+        t.Settings.SetWeights(ScoringWeights.Default with { BalanceTotalMonth = 5 });
+        Assert.Equal(5, t.Settings.Weights().BalanceTotalMonth);
+
+        t.Settings.Set("scoring_weights", """{"DatePreference": 12}""");
+        Assert.Equal(ScoringWeights.Default with { DatePreference = 12 }, t.Settings.Weights());
+    }
+
+    [Fact]
+    public void History_start_can_be_set_and_cleared()
+    {
+        using var t = new TestDb();
+        t.Settings.SetHistoryStartsOn(new DateOnly(2026, 1, 1));
+        Assert.Equal(new DateOnly(2026, 1, 1), t.Settings.HistoryStartsOn());
+        t.Settings.SetHistoryStartsOn(null);
+        Assert.Null(t.Settings.HistoryStartsOn());
+    }
+}
+
+public class ScheduleStoreTests
+{
+    private static readonly DateOnly Feb1 = new(2027, 2, 1);
+
+    private static (TestDb T, int A, int B, int C, int F) Seed()
+    {
+        var t = new TestDb();
+        return (t, t.Reference.AddProvider("Alpha"), t.Reference.AddProvider("Bravo"), t.Reference.AddProvider("Charlie"), t.Reference.AddFacility("North"));
+    }
+
+    [Fact]
+    public void Draft_edits_are_not_audited()
+    {
+        var (t, a, b, _, f) = Seed();
+        using var _t = t;
+        var id = t.Schedules.CreateDraft(2027, 2, [new Assignment(f, Feb1, a)]);
+        t.Schedules.SetProvider(id, f, Feb1, b);
+        t.Schedules.SetProvider(id, f, Feb1.AddDays(1), a);
+        Assert.Equal(2, t.Schedules.Get(id)!.Slots.Count);
+        Assert.Empty(t.Schedules.AuditTrail(id));
+    }
+
+    [Fact]
+    public void Published_edits_are_audited_and_the_audit_is_append_only()
+    {
+        var (t, a, b, c, f) = Seed();
+        using var _t = t;
+        var id = t.Schedules.CreateDraft(2027, 2, [new Assignment(f, Feb1, a)]);
+        t.Schedules.Publish(id);
+
+        t.Schedules.SetProvider(id, f, Feb1, b, "admin", "swap");
+        t.Schedules.SetBackup(id, f, Feb1, c, "admin");
+        t.Schedules.SetProvider(id, f, Feb1, null, "admin", "left uncovered");
+
+        var audit = t.Schedules.AuditTrail(id);
+        Assert.Equal(["provider", "backup", "provider"], audit.Select(x => x.Field).ToArray());
+        Assert.Equal((a, b), (audit[0].OldProviderId!.Value, audit[0].NewProviderId!.Value));
+        Assert.Null(audit[2].NewProviderId);
+
+        using var s = t.Db.Open();
+        Assert.Throws<SqliteException>(() => s.Execute("UPDATE assignment_change SET reason = 'x'"));
+        Assert.Throws<SqliteException>(() => s.Execute("DELETE FROM assignment_change"));
+    }
+
+    [Fact]
+    public void Only_one_published_schedule_per_month_and_it_cannot_be_deleted()
+    {
+        var (t, a, _, _, f) = Seed();
+        using var _t = t;
+        var first = t.Schedules.CreateDraft(2027, 2, [new Assignment(f, Feb1, a)]);
+        var second = t.Schedules.CreateDraft(2027, 2, []);
+        t.Schedules.Publish(first);
+
+        Assert.Throws<InvalidOperationException>(() => t.Schedules.Publish(second));
+        Assert.Throws<SqliteException>(() => t.Schedules.DeleteDraft(first));
+        t.Schedules.DeleteDraft(second);
+        Assert.Equal(first, t.Schedules.GetPublished(2027, 2)!.Schedule.Id);
+    }
+
+    [Fact]
+    public void Assigning_the_backup_as_provider_clears_the_backup()
+    {
+        var (t, a, b, _, f) = Seed();
+        using var _t = t;
+        var id = t.Schedules.CreateDraft(2027, 2, [new Assignment(f, Feb1, a)]);
+        t.Schedules.SetBackup(id, f, Feb1, b);
+        t.Schedules.SetProvider(id, f, Feb1, b);
+        var slot = Assert.Single(t.Schedules.Get(id)!.Slots);
+        Assert.Equal((b, (int?)null), (slot.ProviderId, slot.BackupProviderId));
+    }
+
+    [Fact]
+    public void Rejects_dates_outside_the_month_and_backups_without_a_provider()
+    {
+        var (t, a, b, _, f) = Seed();
+        using var _t = t;
+        var id = t.Schedules.CreateDraft(2027, 2, []);
+        Assert.Throws<ArgumentException>(() => t.Schedules.SetProvider(id, f, new DateOnly(2027, 3, 1), a));
+        Assert.Throws<InvalidOperationException>(() => t.Schedules.SetBackup(id, f, Feb1, b));
+    }
+
+    [Fact]
+    public void Copy_as_draft_keeps_backups_and_pins()
+    {
+        var (t, a, b, _, f) = Seed();
+        using var _t = t;
+        var id = t.Schedules.CreateDraft(2027, 2, [new Assignment(f, Feb1, a)]);
+        t.Schedules.SetBackup(id, f, Feb1, b);
+        t.Schedules.SetPinned(id, f, Feb1, true);
+        var copy = t.Schedules.Get(t.Schedules.CopyAsDraft(id))!;
+        Assert.Equal(ScheduleStatus.Draft, copy.Schedule.Status);
+        Assert.Equal(new ScheduleSlot(f, Feb1, a, b, true), Assert.Single(copy.Slots));
+    }
+}
+
+public class CoverageStoreTests
+{
+    [Fact]
+    public void Actual_coverage_overrides_the_published_schedule()
+    {
+        using var t = new TestDb();
+        var a = t.Reference.AddProvider("Alpha");
+        var b = t.Reference.AddProvider("Bravo");
+        var f = t.Reference.AddFacility("North");
+        var d1 = new DateOnly(2027, 1, 10);
+        var d2 = d1.AddDays(1);
+
+        var id = t.Schedules.CreateDraft(2027, 1, [new Assignment(f, d1, a), new Assignment(f, d2, a)]);
+        t.Schedules.Publish(id);
+        t.Coverage.RecordActual(f, d2, b, "sick swap");
+
+        Assert.Equal([new Assignment(f, d1, a), new Assignment(f, d2, b)], t.Coverage.CoverageOfRecord(d1, d2));
+    }
+
+    [Fact]
+    public void Import_loads_history_in_bulk()
+    {
+        using var t = new TestDb();
+        var a = t.Reference.AddProvider("Alpha");
+        var f = t.Reference.AddFacility("North");
+        var rows = Enumerable.Range(0, 365).Select(i => new Assignment(f, new DateOnly(2026, 1, 1).AddDays(i), a)).ToList();
+        Assert.Equal(365, t.Coverage.Import(rows));
+        Assert.Equal(365, t.Coverage.CoverageOfRecord(new(2026, 1, 1), new(2026, 12, 31)).Count);
+        Assert.All(t.Coverage.Actuals(new(2026, 1, 1), new(2026, 1, 31)), r => Assert.Equal(CoverageSource.Import, r.Source));
+    }
+}
