@@ -64,9 +64,17 @@ oncall-scheduler/
    - The structural rules (one provider per facility-day, one facility per provider-day) are always on and are shown as a standing note.
 4. **Pinned assignments.** The administrator can pin cells of a draft and re-solve the rest. To the solver, a pin is just another hard constraint.
 5. **History is input.** A run for month M loads earlier months as fixed facts. It uses actual coverage where recorded and the published schedule otherwise. The rolling weekend window, the back-to-back weekend check and holiday balancing use this history, and so do weekends that span two months.
-6. **Ad hoc rules are a fixed set of rule types**, each stored with JSON parameters. Each type has one Evaluator function and one solver encoding. New types are added in code. A first set of types:
-   - `DayOfWeekPreference(provider, dayOfWeek, weight)`
-   - `PairingAdjustment(providerA, providerB, weight)`: if A is assigned on date D, shift B's preference for D by the weight (e.g. keep partners off the same day)
+6. **Ad hoc rules are a fixed set of rule types**, each stored with JSON parameters (`OnCall.Domain.AdHocRules`).
+   - **Shared fields:** an id, an optional From/To date range, an Enabled flag and a note.
+   - **Strength:** Mild, Strong or Hard. A soft rule costs strength × `AdHocRule` weight (10) per occurrence. A Hard rule is a constraint, and it is included in conflict explanations.
+   - **Shared checks:** `AdHocChecks.For` expands the rules into concrete checks, which both the Evaluator and the solver read. New types are added in code.
+
+   The approved types (2026-12-04):
+   1. `DayOfWeekRule(provider, weekdays, preference)`: a standing date preference on the full date scale (Forbidden … Must). An entry for a specific date takes precedence. It works through `DatePreferenceOf`, so the solver needs no new logic.
+   2. `KeepApartRule(providerA, providerB, strength, weekdays?)`: costs one occurrence for each day both are on call.
+   3. `RequiresRule(provider, requiredProvider, strength, weekdays?)`: costs one occurrence for each day the provider works without the required provider. It applies in one direction only.
+   4. `ConsecutiveDaysRule(provider?, maxDays, strength)`: costs one occurrence for each day beyond the limit, and streaks continue from history. A null provider means everyone, and a provider's own rule replaces the everyone rule for that provider. The app sets up a default "everyone, 3 days, Mild" rule.
+   5. `MonthlyLimitRule(provider, minDays?, maxDays?, strength)`: costs one occurrence for each day outside the range in the month.
 7. **Schedule lifecycle records:** a `SolverRun` stores a snapshot of its inputs plus its settings, so it can be reproduced. A `Schedule` is Draft or Published. `AssignmentChange` is an audit table that only gets new rows. `ActualCoverage` is kept separate from the published schedule.
 8. **Dates** are stored as ISO `TEXT` and read as `DateOnly`. There are no time zones anywhere.
 9. **Deployment:** Fly.io, with a volume for SQLite. Backups go through Litestream (or a scheduled snapshot) to Tigris or S3. The app runs behind cookie login for a single admin account.

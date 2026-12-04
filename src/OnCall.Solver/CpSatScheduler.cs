@@ -34,7 +34,7 @@ public sealed record SolveResult(
 }
 
 /// <summary>Builds a CP-SAT model for one month from a <see cref="ScheduleProblem"/> and solves it.</summary>
-public static class CpSatScheduler
+public static partial class CpSatScheduler
 {
     public static SolveResult Solve(ScheduleProblem problem, SolverOptions? options = null)
     {
@@ -121,6 +121,7 @@ public static class CpSatScheduler
         }
 
         AddWeekendRules(problem, model, x, byProviderDay, objective);
+        AddAdHocRules(problem, model, byProviderDay, objective);
 
         model.Minimize(objective);
 

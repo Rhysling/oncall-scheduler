@@ -50,9 +50,13 @@ public sealed class ScheduleProblem
         }
     }
 
+    /// <summary>Administrator-defined rules (day-of-week, keep apart, requires, consecutive days, monthly limits).</summary>
+    public IReadOnlyList<AdHocRule> AdHocRules { get; init; } = [];
+
     public ScoringWeights Weights { get; init; } = ScoringWeights.Default;
 
     private ILookup<int, FtePeriod>? _fteByProvider;
+    private readonly Dictionary<(int, DateOnly), DayOfWeekRule?> _weeklyRuleCache = new();
     private Dictionary<(int FacilityId, DateOnly Date), int>? _historyByFacilityDay;
     private HashSet<(int ProviderId, DateOnly Date)>? _historyByProviderDay;
 
@@ -96,8 +100,33 @@ public sealed class ScheduleProblem
 
     public bool IsInMonth(DateOnly date) => date.Year == Year && date.Month == Month;
 
+    /// <summary>
+    /// The effective date preference: an entry for the specific date if there is one, otherwise the matching
+    /// day-of-week rule, otherwise Neutral.
+    /// </summary>
     public int DatePreferenceOf(int providerId, DateOnly date) =>
-        DatePreferences.TryGetValue((providerId, date), out var v) ? v : DatePreference.Neutral;
+        DatePreferences.TryGetValue((providerId, date), out var v) ? v
+        : WeeklyRuleFor(providerId, date)?.Preference ?? DatePreference.Neutral;
+
+    /// <summary>
+    /// The day-of-week rule behind a date preference, or null when the date has its own entry or no rule matches.
+    /// If several rules match, the strongest wins; at equal strength the negative one (Forbidden beats Must, but
+    /// <see cref="Validate"/> reports that combination as an error).
+    /// </summary>
+    public DayOfWeekRule? WeeklyRuleFor(int providerId, DateOnly date)
+    {
+        if (DatePreferences.ContainsKey((providerId, date))) return null;
+        if (_weeklyRuleCache.TryGetValue((providerId, date), out var cached)) return cached;
+        var rule = MatchingWeeklyRules(providerId, date)
+            .OrderByDescending(r => Math.Abs(r.Preference)).ThenBy(r => r.Preference)
+            .FirstOrDefault();
+        _weeklyRuleCache[(providerId, date)] = rule;
+        return rule;
+    }
+
+    private IEnumerable<DayOfWeekRule> MatchingWeeklyRules(int providerId, DateOnly date) =>
+        AdHocRules.OfType<DayOfWeekRule>()
+            .Where(r => r.ProviderId == providerId && r.Days.Contains(date.DayOfWeek) && r.AppliesOn(date));
 
     public int FacilityPreferenceOf(int providerId, int facilityId) =>
         FacilityPreferences.TryGetValue((providerId, facilityId), out var v) ? v : FacilityPreference.Default;
@@ -155,6 +184,61 @@ public sealed class ScheduleProblem
         foreach (var a in History)
             if (a.Date >= FirstDay)
                 errors.Add($"History assignment on {a.Date:yyyy-MM-dd} is not before {FirstDay:yyyy-MM-dd}.");
+
+        ValidateAdHocRules(errors, providerIds);
         return errors;
+    }
+
+    private void ValidateAdHocRules(List<string> errors, HashSet<int> providerIds)
+    {
+        if (AdHocRules.Select(r => r.Id).Distinct().Count() != AdHocRules.Count) errors.Add("Duplicate ad hoc rule ids.");
+        void Provider(AdHocRule r, int id)
+        {
+            if (!providerIds.Contains(id)) errors.Add($"Rule {r.Id} refers to unknown provider {id}.");
+        }
+
+        foreach (var rule in AdHocRules)
+        {
+            if (rule.To < rule.From) errors.Add($"Rule {rule.Id} ends before it starts.");
+            switch (rule)
+            {
+                case DayOfWeekRule r:
+                    Provider(r, r.ProviderId);
+                    if (!DatePreference.IsValid(r.Preference) || r.Preference == DatePreference.Neutral)
+                        errors.Add($"Rule {r.Id}: day-of-week preference {r.Preference} must be Forbidden, −2…+2 (not 0) or Must.");
+                    if (r.Days.Count == 0) errors.Add($"Rule {r.Id}: no weekdays selected.");
+                    break;
+                case KeepApartRule r:
+                    Provider(r, r.ProviderA);
+                    Provider(r, r.ProviderB);
+                    if (r.ProviderA == r.ProviderB) errors.Add($"Rule {r.Id}: a provider cannot be kept apart from themselves.");
+                    break;
+                case RequiresRule r:
+                    Provider(r, r.ProviderId);
+                    Provider(r, r.RequiredProviderId);
+                    if (r.ProviderId == r.RequiredProviderId) errors.Add($"Rule {r.Id}: a provider cannot require themselves.");
+                    break;
+                case ConsecutiveDaysRule r:
+                    if (r.ProviderId is { } id) Provider(r, id);
+                    if (r.MaxDays < 1) errors.Add($"Rule {r.Id}: maximum consecutive days must be at least 1.");
+                    break;
+                case MonthlyLimitRule r:
+                    Provider(r, r.ProviderId);
+                    if (r.MinDays is null && r.MaxDays is null) errors.Add($"Rule {r.Id}: set a minimum, a maximum, or both.");
+                    if (r.MinDays < 0 || r.MaxDays < 0) errors.Add($"Rule {r.Id}: day limits cannot be negative.");
+                    if (r.MinDays > r.MaxDays) errors.Add($"Rule {r.Id}: minimum is above maximum.");
+                    break;
+            }
+        }
+
+        // Day-of-week rules that make the same date both Must and Forbidden.
+        foreach (var p in Providers)
+        foreach (var d in Days)
+        {
+            if (DatePreferences.ContainsKey((p.Id, d))) continue;
+            var values = MatchingWeeklyRules(p.Id, d).Select(r => r.Preference).ToHashSet();
+            if (values.Contains(DatePreference.Must) && values.Contains(DatePreference.Forbidden))
+                errors.Add($"Day-of-week rules make {p.Name} both Must and Forbidden on {d:yyyy-MM-dd}.");
+        }
     }
 }

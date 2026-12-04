@@ -1,5 +1,6 @@
 using Google.OrTools.Sat;
 using OnCall.Domain;
+using OnCall.Domain.Scoring;
 
 namespace OnCall.Solver;
 
@@ -15,10 +16,22 @@ public enum ConflictKind
     CannotFacility,
     /// <summary>A provider is not active on a date (outside their FTE periods).</summary>
     Inactive,
+    /// <summary>Hard keep-apart rule.</summary>
+    KeepApart,
+    /// <summary>Hard requires rule.</summary>
+    Requires,
+    /// <summary>Hard consecutive-days limit.</summary>
+    ConsecutiveDays,
+    /// <summary>Hard monthly day limit.</summary>
+    MonthlyLimit,
 }
 
 /// <summary>One administrator-entered hard rule taking part in a conflict.</summary>
-public sealed record ConflictItem(ConflictKind Kind, int? ProviderId, int? FacilityId, DateOnly? Date, string Description);
+public sealed record ConflictItem(ConflictKind Kind, int? ProviderId, int? FacilityId, DateOnly? Date, string Description)
+{
+    /// <summary>The ad hoc rule behind this item, if any (including day-of-week rules behind Must/Forbidden).</summary>
+    public int? RuleId { get; init; }
+}
 
 /// <summary>A minimal set of hard rules that cannot all hold: dropping any one of them removes this conflict.</summary>
 public sealed record Conflict(IReadOnlyList<ConflictItem> Items)
@@ -113,16 +126,67 @@ public static class InfeasibilityExplainer
                     var g = Guard(new(ConflictKind.Inactive, p.Id, null, d, $"{providers[p.Id]} is not active on {d:ddd MMM d} (outside their FTE periods)."));
                     model.Add(LinearExpr.Sum(vars) == 0).OnlyEnforceIf(g);
                 }
+                var weekly = problem.WeeklyRuleFor(p.Id, d);
+                var source = weekly is null ? "" : $" (weekly rule {weekly.Id})";
                 if (pref == DatePreference.Forbidden && vars.Count > 0)
                 {
-                    var g = Guard(new(ConflictKind.Forbidden, p.Id, null, d, $"{providers[p.Id]} is Forbidden on {d:ddd MMM d}."));
+                    var g = Guard(new(ConflictKind.Forbidden, p.Id, null, d, $"{providers[p.Id]} is Forbidden on {d:ddd MMM d}{source}.") { RuleId = weekly?.Id });
                     model.Add(LinearExpr.Sum(vars) == 0).OnlyEnforceIf(g);
                 }
                 if (pref == DatePreference.Must)
                 {
                     var note = vars.Count == 0 ? " (no facility needs coverage that day)" : "";
-                    var g = Guard(new(ConflictKind.Must, p.Id, null, d, $"{providers[p.Id]} must work {d:ddd MMM d}{note}."));
+                    var g = Guard(new(ConflictKind.Must, p.Id, null, d, $"{providers[p.Id]} must work {d:ddd MMM d}{source}{note}.") { RuleId = weekly?.Id });
                     model.Add(LinearExpr.Sum(vars) >= 1).OnlyEnforceIf(g);
+                }
+            }
+        }
+
+        // Hard ad hoc rules: one switch per rule (per provider for consecutive-day rules that cover everyone).
+        LinearExpr Working(int providerId, DateOnly d) => LinearExpr.Sum(ProviderDay(providerId, d));
+        var adHocGuards = new Dictionary<(int RuleId, int? ProviderId), BoolVar>();
+        BoolVar AdHocGuard(AdHocCheck check, int? providerId, ConflictKind kind, string text)
+        {
+            var key = (check.Rule.Id, providerId);
+            if (adHocGuards.TryGetValue(key, out var existing)) return existing;
+            var note = check.Rule.Note is { } n ? $": {n}" : "";
+            return adHocGuards[key] = Guard(new(kind, providerId, null, null, $"{text} (rule {check.Rule.Id}{note}).") { RuleId = check.Rule.Id });
+        }
+        foreach (var check in AdHocChecks.For(problem).Where(c => c.Strength == RuleStrength.Hard))
+        {
+            switch (check)
+            {
+                case BothWorkCheck c:
+                {
+                    var g = AdHocGuard(c, null, ConflictKind.KeepApart,
+                        $"{providers[c.Apart.ProviderA]} and {providers[c.Apart.ProviderB]} must not be on call the same day");
+                    model.Add(Working(c.Apart.ProviderA, c.Date) + Working(c.Apart.ProviderB, c.Date) <= 1).OnlyEnforceIf(g);
+                    break;
+                }
+                case WorksWithoutCheck c:
+                {
+                    var g = AdHocGuard(c, c.Requires.ProviderId, ConflictKind.Requires,
+                        $"{providers[c.Requires.ProviderId]} may only be on call when {providers[c.Requires.RequiredProviderId]} is");
+                    model.Add(Working(c.Requires.ProviderId, c.Date) <= Working(c.Requires.RequiredProviderId, c.Date)).OnlyEnforceIf(g);
+                    break;
+                }
+                case ConsecutiveCheck c:
+                {
+                    var g = AdHocGuard(c, c.ProviderId, ConflictKind.ConsecutiveDays,
+                        $"{providers[c.ProviderId]} may work at most {c.Consecutive.MaxDays} days in a row");
+                    model.Add(LinearExpr.Sum(c.CurrentDays.SelectMany(d => ProviderDay(c.ProviderId, d))) <= c.Consecutive.MaxDays - c.HistoryWorked)
+                        .OnlyEnforceIf(g);
+                    break;
+                }
+                case MonthlyCountCheck c:
+                {
+                    var range = $"{c.Limit.MinDays?.ToString() ?? "0"}–{c.Limit.MaxDays?.ToString() ?? "any"}";
+                    var g = AdHocGuard(c, c.Limit.ProviderId, ConflictKind.MonthlyLimit,
+                        $"{providers[c.Limit.ProviderId]} must have {range} days in {problem.FirstDay:MMM yyyy}");
+                    var count = LinearExpr.Sum(days.SelectMany(d => ProviderDay(c.Limit.ProviderId, d)));
+                    if (c.Limit.MaxDays is { } max) model.Add(count <= max).OnlyEnforceIf(g);
+                    if (c.Limit.MinDays is { } min) model.Add(count >= min).OnlyEnforceIf(g);
+                    break;
                 }
             }
         }

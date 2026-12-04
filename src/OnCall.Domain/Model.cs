@@ -54,6 +54,7 @@ public static class CalendarRules
 /// Preference weights are per preference level. Balance weights are per tenth of a day of deviation from a
 /// provider's fair share (so 4 means 40 per whole day), applied to the sum of all deviations plus the largest one.
 /// Weekend weights are per handoff (provider change at a facility Fri→Sat or Sat→Sun) and per back-to-back pair.
+/// AdHocRule is per strength level per occurrence of a soft ad hoc rule (Mild = 1×, Strong = 2×).
 /// A weight of 0 switches the rule off.
 /// </summary>
 public sealed record ScoringWeights(
@@ -64,7 +65,8 @@ public sealed record ScoringWeights(
     int BalanceWeekendRolling = 3,
     int BalanceHolidayRolling = 3,
     int WeekendHandoff = 20,
-    int BackToBackWeekends = 40)
+    int BackToBackWeekends = 40,
+    int AdHocRule = 10)
 {
     public static ScoringWeights Default { get; } = new();
 }

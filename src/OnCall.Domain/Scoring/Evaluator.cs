@@ -13,6 +13,12 @@ public static class Rules
     public const string WeekendHandoff = "WeekendHandoff";
     public const string BackToBackWeekends = "BackToBackWeekends";
 
+    // Ad hoc (soft or hard, depending on the rule's strength)
+    public const string KeepApart = "KeepApart";
+    public const string Requires = "Requires";
+    public const string ConsecutiveDays = "ConsecutiveDays";
+    public const string MonthlyLimit = "MonthlyLimit";
+
     // Hard
     public const string Uncovered = "Uncovered";
     public const string DoubleCovered = "DoubleCovered";
@@ -53,6 +59,8 @@ public static class Evaluator
         var facilities = problem.Facilities.ToDictionary(f => f.Id);
         string P(int id) => providers.TryGetValue(id, out var p) ? p.Name : $"provider #{id}";
         string F(int id) => facilities.TryGetValue(id, out var f) ? f.Name : $"facility #{id}";
+        // Names the day-of-week rule behind a date preference, if that is where it came from.
+        string Why(int providerId, DateOnly d) => problem.WeeklyRuleFor(providerId, d) is { } r ? $" (weekly rule {r.Id})" : "";
 
         // Keep only assignments that refer to real things in this month; report the rest.
         var valid = new List<Assignment>();
@@ -91,15 +99,15 @@ public static class Evaluator
             if (assigned.Count > 0 && !problem.IsActive(p.Id, d))
                 violations.Add(new(Rules.ProviderInactive, $"{P(p.Id)} is assigned on {d:yyyy-MM-dd} but is not active then (outside their FTE periods)."));
             if (assigned.Count > 0 && pref == DatePreference.Forbidden)
-                violations.Add(new(Rules.ForbiddenDate, $"{P(p.Id)} is assigned on {d:yyyy-MM-dd}, which is Forbidden for them."));
+                violations.Add(new(Rules.ForbiddenDate, $"{P(p.Id)} is assigned on {d:yyyy-MM-dd}, which is Forbidden for them{Why(p.Id, d)}."));
             if (assigned.Count == 0 && pref == DatePreference.Must)
-                violations.Add(new(Rules.MustDateMissed, $"{P(p.Id)} must work {d:yyyy-MM-dd} but is not assigned."));
+                violations.Add(new(Rules.MustDateMissed, $"{P(p.Id)} must work {d:yyyy-MM-dd}{Why(p.Id, d)} but is not assigned."));
 
             if (assigned.Count == 0)
             {
                 var missed = CostModel.MissedPreferredDateCost(problem, p.Id, d);
                 if (missed > 0)
-                    costs.Add(new(Rules.MissedPreferredDate, p.Id, d, null, missed, $"{P(p.Id)} asked for {d:yyyy-MM-dd} (preference +{pref}) but is not assigned."));
+                    costs.Add(new(Rules.MissedPreferredDate, p.Id, d, null, missed, $"{P(p.Id)} asked for {d:yyyy-MM-dd} (preference +{pref}{Why(p.Id, d)}) but is not assigned."));
             }
         }
 
@@ -117,7 +125,7 @@ public static class Evaluator
             var avoidedCost = CostModel.AvoidedDateCost(problem, a.ProviderId, a.Date);
             if (avoidedCost > 0)
                 costs.Add(new(Rules.AvoidedDate, a.ProviderId, a.Date, a.FacilityId, avoidedCost,
-                    $"{P(a.ProviderId)} is assigned on {a.Date:yyyy-MM-dd}, which they asked to avoid (preference {problem.DatePreferenceOf(a.ProviderId, a.Date)})."));
+                    $"{P(a.ProviderId)} is assigned on {a.Date:yyyy-MM-dd}, which they asked to avoid (preference {problem.DatePreferenceOf(a.ProviderId, a.Date)}{Why(a.ProviderId, a.Date)})."));
         }
 
         // Balancing: one item per provider off their fair share, plus one for the largest deviation (counted again).
@@ -166,6 +174,45 @@ public static class Evaluator
                 if (Worked(p.Id, pair.First) && Worked(p.Id, pair.Second))
                     costs.Add(new(Rules.BackToBackWeekends, p.Id, pair.Second.Friday, null, problem.Weights.BackToBackWeekends,
                         $"{P(p.Id)} works back-to-back weekends {pair.First.Label} and {pair.Second.Label}."));
+        }
+
+        // Ad hoc rules: Hard strength → violation; otherwise unit cost × occurrences (or days outside a range).
+        bool Works(int providerId, DateOnly d) => byProviderDay[(providerId, d)].Any();
+        foreach (var check in AdHocChecks.For(problem))
+        {
+            var (units, providerId, date, text) = check switch
+            {
+                BothWorkCheck c when Works(c.Apart.ProviderA, c.Date) && Works(c.Apart.ProviderB, c.Date) =>
+                    (1, c.Apart.ProviderB, (DateOnly?)c.Date,
+                        $"{P(c.Apart.ProviderA)} and {P(c.Apart.ProviderB)} are both on call {c.Date:ddd yyyy-MM-dd}"),
+                WorksWithoutCheck c when Works(c.Requires.ProviderId, c.Date) && !Works(c.Requires.RequiredProviderId, c.Date) =>
+                    (1, c.Requires.ProviderId, c.Date,
+                        $"{P(c.Requires.ProviderId)} is on call {c.Date:ddd yyyy-MM-dd} without {P(c.Requires.RequiredProviderId)}"),
+                ConsecutiveCheck c when c.CurrentDays.All(d => Works(c.ProviderId, d)) =>
+                    (1, c.ProviderId, c.End,
+                        $"{P(c.ProviderId)} is on call {c.Consecutive.MaxDays + 1} days in a row ({c.Start:MMM d}–{c.End:MMM d}); limit {c.Consecutive.MaxDays}"),
+                MonthlyCountCheck c => MonthlyUnits(c) is var (outside, count) && outside > 0
+                    ? (outside, c.Limit.ProviderId, null,
+                        $"{P(c.Limit.ProviderId)} has {count} days in {problem.FirstDay:MMM yyyy}; allowed {c.Limit.MinDays?.ToString() ?? "0"}–{c.Limit.MaxDays?.ToString() ?? "any"}")
+                    : (0, 0, null, ""),
+                _ => (0, 0, null, ""),
+            };
+            if (units == 0) continue;
+
+            var rule = AdHocChecks.RuleName(check);
+            var label = $"{text} (rule {check.Rule.Id}{(check.Rule.Note is { } n ? $": {n}" : "")}).";
+            if (check.Strength == RuleStrength.Hard)
+                violations.Add(new(rule, label));
+            else
+                costs.Add(new(rule, providerId, date, null, units * AdHocChecks.UnitCost(problem, check), label));
+        }
+
+        (int Outside, int Count) MonthlyUnits(MonthlyCountCheck c)
+        {
+            var count = problem.Days.Count(d => Works(c.Limit.ProviderId, d));
+            var under = c.Limit.MinDays is { } min ? Math.Max(0, min - count) : 0;
+            var over = c.Limit.MaxDays is { } max ? Math.Max(0, count - max) : 0;
+            return (under + over, count);
         }
 
         return new EvaluationResult(costs.Sum(c => c.Cost), costs, violations);

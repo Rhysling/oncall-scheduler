@@ -10,8 +10,9 @@ public static class SampleProblemFactory
     /// Make provider 2 half-time; if there are at least facilities + 3 providers, the second-to-last joins on the
     /// 15th of the month and the last leaves after the 20th.
     /// </param>
+    /// <param name="withAdHocRules">Add one of each ad hoc rule type (see <see cref="SampleRules"/>).</param>
     public static ScheduleProblem Create(int seed, int year, int month, int providerCount = 8, int facilityCount = 3,
-        bool withHistory = true, bool withStaffChanges = true)
+        bool withHistory = true, bool withStaffChanges = true, bool withAdHocRules = true)
     {
         if (facilityCount > FacilityNames.Length) throw new ArgumentOutOfRangeException(nameof(facilityCount));
         if (providerCount < facilityCount) throw new ArgumentException("Need at least as many providers as facilities.");
@@ -111,7 +112,31 @@ public static class SampleProblemFactory
             FtePeriods = fte,
             Holidays = holidays,
             History = history,
+            AdHocRules = withAdHocRules ? SampleRules(providerCount, facilityCount, withStaffChanges) : [],
         };
+    }
+
+    /// <summary>
+    /// One of each ad hoc rule type: everyone at most 3 days in a row (mild); C avoids Mondays; D never works
+    /// Wednesdays; A and E kept apart (strong); the provider joining mid-month only with A (mild); F at most 8 days
+    /// a month (mild). Rules naming providers that don't exist are left out.
+    /// </summary>
+    public static IReadOnlyList<AdHocRule> SampleRules(int providerCount, int facilityCount, bool withStaffChanges)
+    {
+        var rules = new List<AdHocRule>
+        {
+            new ConsecutiveDaysRule(null, 3, RuleStrength.Mild) { Id = 1, Note = "default limit" },
+            new DayOfWeekRule(3, new HashSet<DayOfWeek> { DayOfWeek.Monday }, DatePreference.Avoid) { Id = 2, Note = "clinic on Mondays" },
+        };
+        if (providerCount >= 4)
+            rules.Add(new DayOfWeekRule(4, new HashSet<DayOfWeek> { DayOfWeek.Wednesday }, DatePreference.Forbidden) { Id = 3, Note = "teaching day" });
+        if (providerCount >= 5)
+            rules.Add(new KeepApartRule(1, 5, RuleStrength.Strong) { Id = 4, Note = "same practice" });
+        if (withStaffChanges && providerCount >= facilityCount + 3)
+            rules.Add(new RequiresRule(providerCount - 1, 1, RuleStrength.Mild) { Id = 5, Note = "new hire" });
+        if (providerCount >= 6)
+            rules.Add(new MonthlyLimitRule(6, null, 8, RuleStrength.Mild) { Id = 6 });
+        return rules;
     }
 
     /// <summary>A fixed set of sample holidays, moved to the observed weekday (Sat → Fri, Sun → Mon).</summary>
