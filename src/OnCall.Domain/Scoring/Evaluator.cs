@@ -6,6 +6,10 @@ public static class Rules
     public const string FacilityPreference = "FacilityPreference";
     public const string AvoidedDate = "AvoidedDate";
     public const string MissedPreferredDate = "MissedPreferredDate";
+    public const string BalanceTotalMonth = "BalanceTotalMonth";
+    public const string BalanceTotalRolling = "BalanceTotalRolling";
+    public const string BalanceWeekendRolling = "BalanceWeekendRolling";
+    public const string BalanceHolidayRolling = "BalanceHolidayRolling";
 
     // Hard
     public const string Uncovered = "Uncovered";
@@ -14,6 +18,7 @@ public static class Rules
     public const string ForbiddenDate = "ForbiddenDate";
     public const string MustDateMissed = "MustDateMissed";
     public const string CannotFacility = "CannotFacility";
+    public const string ProviderInactive = "ProviderInactive";
     public const string CoverageNotNeeded = "CoverageNotNeeded";
     public const string InvalidAssignment = "InvalidAssignment";
 }
@@ -81,6 +86,8 @@ public static class Evaluator
             var pref = problem.DatePreferenceOf(p.Id, d);
             if (assigned.Count > 1)
                 violations.Add(new(Rules.ProviderDoubleBooked, $"{P(p.Id)} is assigned to {assigned.Count} facilities on {d:yyyy-MM-dd}."));
+            if (assigned.Count > 0 && !problem.IsActive(p.Id, d))
+                violations.Add(new(Rules.ProviderInactive, $"{P(p.Id)} is assigned on {d:yyyy-MM-dd} but is not active then (outside their FTE periods)."));
             if (assigned.Count > 0 && pref == DatePreference.Forbidden)
                 violations.Add(new(Rules.ForbiddenDate, $"{P(p.Id)} is assigned on {d:yyyy-MM-dd}, which is Forbidden for them."));
             if (assigned.Count == 0 && pref == DatePreference.Must)
@@ -109,6 +116,25 @@ public static class Evaluator
             if (avoidedCost > 0)
                 costs.Add(new(Rules.AvoidedDate, a.ProviderId, a.Date, a.FacilityId, avoidedCost,
                     $"{P(a.ProviderId)} is assigned on {a.Date:yyyy-MM-dd}, which they asked to avoid (preference {problem.DatePreferenceOf(a.ProviderId, a.Date)})."));
+        }
+
+        // Balancing: one item per provider off their fair share, plus one for the largest deviation (counted again).
+        foreach (var rule in Balancing.ActiveRules(problem))
+        {
+            var rows = Balancing.Measure(problem, rule, valid);
+            if (rows.Count == 0) continue;
+            var window = rule.WindowLabel(problem);
+            string Line(BalanceRow r) =>
+                $"{P(r.ProviderId)}: {r.Count} {rule.What} in {window} vs fair share {Balancing.Days(r.TargetTenths)} " +
+                $"({(r.Count * Balancing.Scale >= r.TargetTenths ? "+" : "−")}{Balancing.Days(r.DeviationTenths)})";
+
+            foreach (var r in rows.Where(r => r.DeviationTenths > 0))
+                costs.Add(new(rule.Name, r.ProviderId, null, null, rule.Weight * r.DeviationTenths, Line(r) + "."));
+
+            var worst = rows.MaxBy(r => r.DeviationTenths)!;
+            if (worst.DeviationTenths > 0)
+                costs.Add(new(rule.Name, worst.ProviderId, null, null, rule.Weight * worst.DeviationTenths,
+                    $"Largest deviation, counted again: {Line(worst)}."));
         }
 
         return new EvaluationResult(costs.Sum(c => c.Cost), costs, violations);

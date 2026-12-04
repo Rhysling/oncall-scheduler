@@ -88,7 +88,12 @@ Soft terms (weighted and summed into one objective to minimize):
 - holiday balancing: deviation from the FTE-scaled share over the rolling 12 months
 - ad hoc rule terms
 
-FTE-scaled share in integer form: give each provider a weight `w_p = Σ over active days in the window of FTE_p(day)`, with FTE stored as an integer percentage. The target is `count_p · Σw ≈ total · w_p`. This one formula covers part-time providers, FTE changes, and providers who join or leave partway through. The penalty combines the largest deviation and the total deviation.
+Balancing (implemented in `OnCall.Domain.Scoring.Balancing`, shared by the Evaluator and the solver):
+- **Fair share is a constant.** Every facility-day needing coverage gets exactly one provider, so the total to share out in a window is fixed in advance: assignments in history within the window, plus the current month's facility-days needing coverage (on matching days only: all days, weekend days, or holidays).
+- **Share formula:** `share_p = total × w_p / Σw`, where `w_p` = Σ over matching days in the window of the provider's FTE % that day. This covers part-time providers, FTE changes, and providers who join or leave partway through. Shares are rounded to tenths of a day and stored as integers.
+- **Cost per rule** = weight × (Σ_p |10·count_p − share_p| + max_p of the same), in tenths of a day. The solver models each |…| and the max exactly, so its objective equals the Evaluator's score even for non-optimal solutions.
+- **Windows** end with the month being scheduled, and never start before history does (`HistoryStartsOn`, otherwise inferred from the earliest history assignment). This means months before record-keeping began don't count as months in which nobody worked.
+- **Default weights (per tenth of a day):** month total 1, rolling 3-month total 4, rolling 3-month weekend days 3, rolling 12-month holidays 3. Date preferences cost 10 per level, facility preferences 3 per level.
 
 ## 6. Resolved questions (2026-12-04)
 

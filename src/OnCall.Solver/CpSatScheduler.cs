@@ -86,6 +86,36 @@ public static class CpSatScheduler
             objective.Add(c);
             foreach (var v in byProviderDay[(p.Id, d)]) objective.AddTerm(v, -c);
         }
+
+        // Balancing: dev_p = |Scale·(history_p + Σ matching x) − target_p| exactly (not just ≥), so the objective
+        // equals the Evaluator's score for any solution, including non-optimal ones at a time limit.
+        foreach (var rule in Balancing.ActiveRules(problem))
+        {
+            var targets = Balancing.Targets(problem, rule);
+            if (targets.Count == 0) continue;
+            var matchingDays = days.Where(d => Balancing.Matches(problem, rule.Filter, d)).ToList();
+            var deviations = new List<IntVar>();
+            long maxUpper = 0;
+            foreach (var t in targets)
+            {
+                var count = LinearExpr.NewBuilder();
+                foreach (var d in matchingDays)
+                foreach (var v in byProviderDay[(t.ProviderId, d)])
+                    count.AddTerm(v, Balancing.Scale);
+                count.Add(Balancing.Scale * t.HistoryCount - t.TargetTenths);
+
+                var upper = Balancing.Scale * (t.HistoryCount + matchingDays.Count) + t.TargetTenths;
+                maxUpper = Math.Max(maxUpper, upper);
+                var dev = model.NewIntVar(0, upper, $"dev_{rule.Name}_p{t.ProviderId}");
+                model.AddAbsEquality(dev, count);
+                deviations.Add(dev);
+                objective.AddTerm(dev, rule.Weight);
+            }
+            var worst = model.NewIntVar(0, maxUpper, $"maxdev_{rule.Name}");
+            model.AddMaxEquality(worst, deviations);
+            objective.AddTerm(worst, rule.Weight);
+        }
+
         model.Minimize(objective);
 
         var solver = new CpSolver

@@ -20,9 +20,56 @@ public sealed class ScheduleProblem
     public IReadOnlySet<(int FacilityId, DateOnly Date)> NoCoverageNeeded { get; init; } =
         new HashSet<(int, DateOnly)>();
 
+    /// <summary>FTE and active dates. Providers with no periods are 100% and always active.</summary>
+    public IReadOnlyList<FtePeriod> FtePeriods { get; init; } = [];
+
+    /// <summary>Observed holiday dates (Monday–Friday), including past ones within the 12-month balancing window.</summary>
+    public IReadOnlySet<DateOnly> Holidays { get; init; } = new HashSet<DateOnly>();
+
+    /// <summary>
+    /// Fixed assignments from earlier months (actual coverage where recorded, otherwise the published schedule).
+    /// Used only for balancing. Assignments by providers not in <see cref="Providers"/> are ignored.
+    /// </summary>
+    public IReadOnlyList<Assignment> History { get; init; } = [];
+
+    /// <summary>
+    /// First date from which <see cref="History"/> is complete. Balancing windows never start before it, so
+    /// months before record-keeping began don't count as months in which nobody worked. When not set: the first
+    /// day of the month of the earliest history assignment, or the month being scheduled if there is no history.
+    /// </summary>
+    public DateOnly? HistoryStartsOn { get; init; }
+
+    public DateOnly HistoryStart
+    {
+        get
+        {
+            if (HistoryStartsOn is { } explicitStart) return explicitStart;
+            if (History.Count == 0) return FirstDay;
+            var earliest = History.Min(a => a.Date);
+            return new DateOnly(earliest.Year, earliest.Month, 1);
+        }
+    }
+
     public ScoringWeights Weights { get; init; } = ScoringWeights.Default;
 
+    private ILookup<int, FtePeriod>? _fteByProvider;
+
     public DateOnly FirstDay => new(Year, Month, 1);
+
+    public DateOnly LastDay => FirstDay.AddMonths(1).AddDays(-1);
+
+    /// <summary>FTE percentage on a date: 100 with no periods defined, 0 when outside every period.</summary>
+    public int FteOn(int providerId, DateOnly date)
+    {
+        _fteByProvider ??= FtePeriods.ToLookup(x => x.ProviderId);
+        var periods = _fteByProvider[providerId];
+        if (!periods.Any()) return 100;
+        foreach (var period in periods)
+            if (period.Covers(date)) return period.FtePercent;
+        return 0;
+    }
+
+    public bool IsActive(int providerId, DateOnly date) => FteOn(providerId, date) > 0;
 
     public IEnumerable<DateOnly> Days =>
         Enumerable.Range(0, DateTime.DaysInMonth(Year, Month)).Select(i => FirstDay.AddDays(i));
@@ -37,9 +84,10 @@ public sealed class ScheduleProblem
 
     public bool RequiresCoverage(int facilityId, DateOnly date) => !NoCoverageNeeded.Contains((facilityId, date));
 
-    /// <summary>Hard eligibility: not Forbidden on the date and not Cannot at the facility.</summary>
+    /// <summary>Hard eligibility: active on the date, not Forbidden on the date, and not Cannot at the facility.</summary>
     public bool IsEligible(int providerId, int facilityId, DateOnly date) =>
-        DatePreferenceOf(providerId, date) != DatePreference.Forbidden
+        IsActive(providerId, date)
+        && DatePreferenceOf(providerId, date) != DatePreference.Forbidden
         && FacilityPreferenceOf(providerId, facilityId) != FacilityPreference.Cannot;
 
     /// <summary>Input errors (bad values, unknown ids). Empty when the problem is well formed.</summary>
@@ -65,6 +113,28 @@ public sealed class ScheduleProblem
         }
         foreach (var (f, _) in NoCoverageNeeded)
             if (!facilityIds.Contains(f)) errors.Add($"No-coverage date for unknown facility {f}.");
+
+        foreach (var period in FtePeriods)
+        {
+            if (!providerIds.Contains(period.ProviderId)) errors.Add($"FTE period for unknown provider {period.ProviderId}.");
+            if (period.FtePercent is < 0 or > 100) errors.Add($"FTE {period.FtePercent}% for provider {period.ProviderId} is out of range (0–100).");
+            if (period.To < period.From) errors.Add($"FTE period for provider {period.ProviderId} ends ({period.To}) before it starts ({period.From}).");
+        }
+        foreach (var group in FtePeriods.GroupBy(x => x.ProviderId))
+        {
+            var ordered = group.OrderBy(x => x.From).ToList();
+            for (var i = 1; i < ordered.Count; i++)
+                if (ordered[i - 1].To is null || ordered[i - 1].To >= ordered[i].From)
+                    errors.Add($"FTE periods for provider {group.Key} overlap ({ordered[i - 1].From} and {ordered[i].From}).");
+        }
+
+        foreach (var h in Holidays)
+            if (h.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday)
+                errors.Add($"Holiday {h:yyyy-MM-dd} is a {h.DayOfWeek}; holidays must be entered on their observed weekday.");
+
+        foreach (var a in History)
+            if (a.Date >= FirstDay)
+                errors.Add($"History assignment on {a.Date:yyyy-MM-dd} is not before {FirstDay:yyyy-MM-dd}.");
         return errors;
     }
 }

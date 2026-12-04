@@ -63,10 +63,24 @@ foreach (var c in eval.Costs.OrderByDescending(c => c.Cost).Take(8))
     Console.WriteLine($"  {c.Cost,4}  {c.Description}");
 Console.WriteLine();
 
-Console.WriteLine("Days per provider (not balanced yet: balancing rules come next):");
+// Balancing: each provider's count vs FTE-scaled fair share, per rule (history + this month).
+var rules = Balancing.ActiveRules(problem);
+var measured = rules.ToDictionary(r => r.Name, r => Balancing.Measure(problem, r, result.Assignments).ToDictionary(x => x.ProviderId));
 var counts = result.Assignments.GroupBy(a => a.ProviderId).ToDictionary(g => g.Key, g => g.Count());
+Console.WriteLine("Balancing: count / fair share for each rule");
+Console.WriteLine($"  {"Provider",-12}{"FTE now",-10}{"This month",-12}" + string.Join("", rules.Select(r => $"{r.What + " (" + r.WindowMonths + " mo)",-24}")));
 foreach (var p in problem.Providers)
-    Console.WriteLine($"  {p.Name,-12}{counts.GetValueOrDefault(p.Id),4}");
+{
+    var fteFirst = problem.FteOn(p.Id, problem.FirstDay);
+    var fteLast = problem.FteOn(p.Id, problem.LastDay);
+    var fteText = fteFirst == fteLast ? $"{fteFirst}%" : $"{fteFirst}→{fteLast}%";
+    Console.Write($"  {p.Name,-12}{fteText,-10}{counts.GetValueOrDefault(p.Id),-12}");
+    foreach (var r in rules)
+        Console.Write(measured[r.Name].TryGetValue(p.Id, out var row)
+            ? $"{row.Count + " / " + Balancing.Days(row.TargetTenths),-24}"
+            : $"{"-",-24}");
+    Console.WriteLine();
+}
 
 foreach (var v in eval.Violations) Console.WriteLine($"VIOLATION {v.Rule}: {v.Description}");
 return parity && eval.IsFeasible ? 0 : 2;

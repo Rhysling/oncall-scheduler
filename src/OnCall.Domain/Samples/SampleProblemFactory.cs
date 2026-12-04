@@ -5,17 +5,44 @@ public static class SampleProblemFactory
 {
     private static readonly string[] FacilityNames = ["North", "Central", "South", "East", "West", "Lakeside", "Valley", "Harbor"];
 
-    public static ScheduleProblem Create(int seed, int year, int month, int providerCount = 8, int facilityCount = 3)
+    /// <param name="withHistory">Add 11 months of deliberately uneven history before the month.</param>
+    /// <param name="withStaffChanges">
+    /// Make provider 2 half-time; if there are at least facilities + 3 providers, the second-to-last joins on the
+    /// 15th of the month and the last leaves after the 20th.
+    /// </param>
+    public static ScheduleProblem Create(int seed, int year, int month, int providerCount = 8, int facilityCount = 3,
+        bool withHistory = true, bool withStaffChanges = true)
     {
         if (facilityCount > FacilityNames.Length) throw new ArgumentOutOfRangeException(nameof(facilityCount));
         if (providerCount < facilityCount) throw new ArgumentException("Need at least as many providers as facilities.");
 
         var rng = new Random(seed);
+        var first = new DateOnly(year, month, 1);
         var providers = Enumerable.Range(1, providerCount)
             .Select(i => new Provider(i, $"Provider {(char)('A' + (i - 1) % 26)}{(i > 26 ? (i - 1) / 26 : "")}"))
             .ToList();
         var facilities = Enumerable.Range(1, facilityCount).Select(i => new Facility(i, FacilityNames[i - 1])).ToList();
-        var days = Enumerable.Range(0, DateTime.DaysInMonth(year, month)).Select(i => new DateOnly(year, month, 1).AddDays(i)).ToList();
+        var days = Enumerable.Range(0, DateTime.DaysInMonth(year, month)).Select(first.AddDays).ToList();
+
+        // Staffing: who is active when, at what FTE.
+        var fte = new List<FtePeriod>();
+        if (withStaffChanges)
+        {
+            var longAgo = first.AddYears(-2);
+            fte.Add(new FtePeriod(2, longAgo, null, 50));
+            if (providerCount >= facilityCount + 3)
+            {
+                fte.Add(new FtePeriod(providerCount - 1, first.AddDays(14), null, 100)); // joins on the 15th
+                fte.Add(new FtePeriod(providerCount, longAgo, first.AddDays(19), 100));  // leaves after the 20th
+            }
+        }
+
+        // The last facility is closed on Sundays, to exercise "no coverage needed".
+        bool Closed(int facilityId, DateOnly d) => facilityId == facilities[^1].Id && d.DayOfWeek == DayOfWeek.Sunday;
+        var noCoverage = days.Where(d => Closed(facilities[^1].Id, d)).Select(d => (facilities[^1].Id, d)).ToHashSet();
+
+        var problemForStaffing = new ScheduleProblem { Year = year, Month = month, Providers = providers, Facilities = facilities, FtePeriods = fte };
+        bool Active(int providerId, DateOnly d) => problemForStaffing.IsActive(providerId, d);
 
         // Facility preferences: random 1–5, ~10% Cannot, but every provider keeps at least one facility.
         var facilityPrefs = new Dictionary<(int, int), int>();
@@ -27,15 +54,14 @@ public static class SampleProblemFactory
                 facilityPrefs[(p.Id, facilities[rng.Next(facilities.Count)].Id)] = FacilityPreference.Highest;
         }
 
-        // Date preferences: a handful per provider. Must is rare and capped per day so the problem stays feasible.
+        // Date preferences on active days: a handful per provider. Must is rare and capped per day to stay feasible.
         var datePrefs = new Dictionary<(int, DateOnly), int>();
         var mustPerDay = days.ToDictionary(d => d, _ => 0);
         foreach (var p in providers)
         {
-            foreach (var d in days.OrderBy(_ => rng.Next()).Take(rng.Next(3, 9)))
+            foreach (var d in days.Where(d => Active(p.Id, d)).OrderBy(_ => rng.Next()).Take(rng.Next(3, 9)))
             {
-                var roll = rng.NextDouble();
-                var value = roll switch
+                var value = rng.NextDouble() switch
                 {
                     < 0.30 => DatePreference.Forbidden,
                     < 0.45 => DatePreference.AvoidStrongly,
@@ -53,10 +79,25 @@ public static class SampleProblemFactory
             }
         }
 
-        // The last facility is closed on Sundays, to exercise "no coverage needed".
-        var noCoverage = days.Where(d => d.DayOfWeek == DayOfWeek.Sunday)
-            .Select(d => (facilities[^1].Id, d))
-            .ToHashSet();
+        // Holidays for this year and last (observed weekday), so the 12-month window always has some.
+        var holidays = new[] { year - 1, year }.SelectMany(SampleHolidays).ToHashSet();
+
+        // History: 11 months before, each facility-day filled by an active provider, skewed toward low ids.
+        var history = new List<Assignment>();
+        if (withHistory)
+        {
+            for (var d = first.AddMonths(-11); d < first; d = d.AddDays(1))
+            {
+                var available = providers.Where(p => Active(p.Id, d)).ToList();
+                foreach (var f in facilities.Where(f => !Closed(f.Id, d)))
+                {
+                    if (available.Count == 0) break;
+                    var pick = available[(int)(Math.Pow(rng.NextDouble(), 1.6) * available.Count)];
+                    history.Add(new Assignment(f.Id, d, pick.Id));
+                    available.Remove(pick);
+                }
+            }
+        }
 
         return new ScheduleProblem
         {
@@ -67,6 +108,39 @@ public static class SampleProblemFactory
             DatePreferences = datePrefs,
             FacilityPreferences = facilityPrefs,
             NoCoverageNeeded = noCoverage,
+            FtePeriods = fte,
+            Holidays = holidays,
+            History = history,
         };
+    }
+
+    /// <summary>A fixed set of sample holidays, moved to the observed weekday (Sat → Fri, Sun → Mon).</summary>
+    private static IEnumerable<DateOnly> SampleHolidays(int year)
+    {
+        DateOnly Nth(int month, DayOfWeek dow, int n)
+        {
+            var d = new DateOnly(year, month, 1);
+            while (d.DayOfWeek != dow) d = d.AddDays(1);
+            return d.AddDays(7 * (n - 1));
+        }
+        DateOnly LastMonday(int month)
+        {
+            var d = new DateOnly(year, month, DateTime.DaysInMonth(year, month));
+            while (d.DayOfWeek != DayOfWeek.Monday) d = d.AddDays(-1);
+            return d;
+        }
+        DateOnly Observed(DateOnly d) => d.DayOfWeek switch
+        {
+            DayOfWeek.Saturday => d.AddDays(-1),
+            DayOfWeek.Sunday => d.AddDays(1),
+            _ => d,
+        };
+
+        yield return Observed(new DateOnly(year, 1, 1));
+        yield return LastMonday(5);
+        yield return Observed(new DateOnly(year, 7, 4));
+        yield return Nth(9, DayOfWeek.Monday, 1);
+        yield return Nth(11, DayOfWeek.Thursday, 4);
+        yield return Observed(new DateOnly(year, 12, 25));
     }
 }

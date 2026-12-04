@@ -36,7 +36,7 @@ public class CpSatSchedulerTests
         Providers = [new(1, "Alpha"), new(2, "Bravo")],
         Facilities = [new(10, "North")],
         DatePreferences = datePrefs ?? [],
-        FacilityPreferences = facilityPrefs ?? [],
+        FacilityPreferences = facilityPrefs ?? new Dictionary<(int, int), int> { [(1, 10)] = 5, [(2, 10)] = 5 },
     };
 
     [Fact]
@@ -103,6 +103,56 @@ public class CpSatSchedulerTests
         var result = CpSatScheduler.Solve(problem, Options);
         Assert.DoesNotContain(result.Assignments, a => a.Date == Feb1);
         Assert.Equal(27, result.Assignments.Count);
+    }
+
+    [Fact]
+    public void Solution_without_history_or_staff_changes_also_matches_evaluator()
+    {
+        var problem = SampleProblemFactory.Create(6, 2027, 4, 10, 3, withHistory: false, withStaffChanges: false);
+        var result = CpSatScheduler.Solve(problem, Options);
+        Assert.Equal(SolveStatus.Optimal, result.Status);
+        Assert.Equal(result.ObjectiveValue, Evaluator.Evaluate(problem, result.Assignments).TotalCost);
+    }
+
+    [Fact]
+    public void Splits_days_evenly_between_equal_providers()
+    {
+        var result = CpSatScheduler.Solve(TwoProviders(), Options);
+        Assert.Equal(0, result.ObjectiveValue);
+        Assert.Equal(14, result.Assignments.Count(a => a.ProviderId == 1));
+        Assert.Equal(6, result.Assignments.Count(a => a.ProviderId == 1 && CalendarRules.IsWeekend(a.Date)));
+    }
+
+    [Fact]
+    public void Splits_days_by_fte_and_never_assigns_an_inactive_provider()
+    {
+        var problem = new ScheduleProblem
+        {
+            Year = 2027, Month = 2,
+            Providers = [new(1, "Alpha"), new(2, "Bravo")],
+            Facilities = [new(10, "North")],
+            FtePeriods = [new FtePeriod(2, Feb1.AddDays(14), null, 100)], // Bravo joins Feb 15
+        };
+        var result = CpSatScheduler.Solve(problem, Options);
+        Assert.DoesNotContain(result.Assignments, a => a.ProviderId == 2 && a.Date < Feb1.AddDays(14));
+        Assert.Equal(9, result.Assignments.Count(a => a.ProviderId == 2)); // share 9.3
+    }
+
+    [Fact]
+    public void Compensates_for_history_in_the_rolling_window()
+    {
+        // Alpha worked 10 January days, Bravo none. Over Dec–Feb, each should end near 19.
+        var problem = new ScheduleProblem
+        {
+            Year = 2027, Month = 2,
+            Providers = [new(1, "Alpha"), new(2, "Bravo")],
+            Facilities = [new(10, "North")],
+            History = Enumerable.Range(1, 10).Select(i => new Assignment(10, new DateOnly(2027, 1, i), 1)).ToList(),
+            Weights = new ScoringWeights(BalanceTotalMonth: 0),
+        };
+        var result = CpSatScheduler.Solve(problem, Options);
+        Assert.Equal(9, result.Assignments.Count(a => a.ProviderId == 1));
+        Assert.Equal(19, result.Assignments.Count(a => a.ProviderId == 2));
     }
 
     [Fact]
