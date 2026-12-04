@@ -1,10 +1,12 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="src/OnCall.Api/OnCall.Api.csproj" />
     <Project Path="src/OnCall.Data/OnCall.Data.csproj" />
     <Project Path="src/OnCall.Domain/OnCall.Domain.csproj" />
     <Project Path="src/OnCall.Solver/OnCall.Solver.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/OnCall.Api.Tests/OnCall.Api.Tests.csproj" />
     <Project Path="tests/OnCall.Data.Tests/OnCall.Data.Tests.csproj" />
     <Project Path="tests/OnCall.Domain.Tests/OnCall.Domain.Tests.csproj" />
     <Project Path="tests/OnCall.Solver.Tests/OnCall.Solver.Tests.csproj" />

@@ -1,0 +1,251 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text;
+using OnCall.Api.Auth;
+using OnCall.Api.Endpoints;
+using OnCall.Data;
+using OnCall.Domain;
+using OnCall.Solver;
+
+namespace OnCall.Api.Tests;
+
+public class AuthTests
+{
+    [Fact]
+    public async Task Api_requires_login()
+    {
+        using var factory = new ApiFactory();
+        var anonymous = factory.CreateClient();
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync("/api/providers")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized,
+            (await anonymous.Post("/api/auth/login", new LoginRequest("admin", "wrong"))).StatusCode);
+
+        var client = await factory.LoggedInClient();
+        Assert.Equal("admin", (await (await client.GetAsync("/api/auth/me")).Read<CurrentUser>()).Username);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/providers")).StatusCode);
+
+        await client.PostAsync("/api/auth/logout", null);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/providers")).StatusCode);
+    }
+
+    [Fact]
+    public void Password_hashes_verify()
+    {
+        var hash = PasswordHash.Create("correct horse");
+        Assert.True(PasswordHash.Verify("correct horse", hash));
+        Assert.False(PasswordHash.Verify("wrong", hash));
+        Assert.False(PasswordHash.Verify("x", "not-a-hash"));
+    }
+
+    [Fact]
+    public async Task OpenApi_document_lists_the_operations()
+    {
+        using var factory = new ApiFactory();
+        var doc = await factory.CreateClient().GetStringAsync("/openapi/v1.json");
+        Assert.Contains("GenerateSchedule", doc);
+        Assert.Contains("ImportHistory", doc);
+    }
+
+    [Fact]
+    public async Task Unknown_api_route_is_404()
+    {
+        using var factory = new ApiFactory();
+        var client = await factory.LoggedInClient();
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/nope")).StatusCode);
+    }
+}
+
+public class ReferenceApiTests
+{
+    [Fact]
+    public async Task Providers_crud_with_errors_mapped_to_status_codes()
+    {
+        using var factory = new ApiFactory();
+        var client = await factory.LoggedInClient();
+
+        var created = await (await client.Post("/api/providers", new ProviderInput("Alpha", null))).Read<ProviderRow>();
+        Assert.Equal(HttpStatusCode.Conflict, (await client.Post("/api/providers", new ProviderInput("alpha", null))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.Post("/api/providers", new ProviderInput(" ", null))).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.Put("/api/providers/999", new ProviderInput("X", null))).StatusCode);
+
+        await client.Put($"/api/providers/{created.Id}/fte-periods", new[] { new FtePeriodDto(new(2026, 1, 1), null, 50) });
+        var fte = await (await client.GetAsync($"/api/providers/{created.Id}/fte-periods")).Read<List<FtePeriodDto>>();
+        Assert.Equal(50, Assert.Single(fte).FtePercent);
+    }
+
+    [Fact]
+    public async Task Weekend_holiday_is_rejected_with_a_message()
+    {
+        using var factory = new ApiFactory();
+        var client = await factory.LoggedInClient();
+        var response = await client.Put("/api/holidays/2027-12-25", new HolidayInput("Christmas"));
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("observed weekday", await response.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task Rules_are_validated_and_round_trip()
+    {
+        using var factory = new ApiFactory();
+        var client = await factory.LoggedInClient();
+        var a = (await (await client.Post("/api/providers", new ProviderInput("Alpha", null))).Read<ProviderRow>()).Id;
+        var b = (await (await client.Post("/api/providers", new ProviderInput("Bravo", null))).Read<ProviderRow>()).Id;
+
+        var bad = new RuleDto(0, RuleType.KeepApart, a, 999, null, null, RuleStrength.Hard, null, null, null, null, true, null);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.Post("/api/rules", bad)).StatusCode);
+        var missing = new RuleDto(0, RuleType.MonthlyLimit, a, null, null, null, null, null, 8, null, null, true, null);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.Post("/api/rules", missing)).StatusCode);
+
+        var good = new RuleDto(0, RuleType.DayOfWeek, b, null, [DayOfWeek.Friday, DayOfWeek.Monday], DatePreference.Forbidden,
+            null, null, null, new(2027, 1, 1), null, true, "clinic");
+        var saved = await (await client.Post("/api/rules", good)).Read<RuleDto>();
+        var listed = Assert.Single(await (await client.GetAsync("/api/rules")).Read<List<RuleDto>>());
+        Assert.Equal(saved.Id, listed.Id);
+        Assert.Equal([DayOfWeek.Monday, DayOfWeek.Friday], listed.Days);
+        Assert.Equal("clinic", listed.Note);
+    }
+}
+
+public class HistoryImportTests
+{
+    private static async Task<HttpClient> Seeded(ApiFactory factory)
+    {
+        var client = await factory.LoggedInClient();
+        await client.Post("/api/providers", new ProviderInput("Smith, Jane", null));
+        await client.Post("/api/providers", new ProviderInput("Bravo", null));
+        await client.Post("/api/facilities", new FacilityInput("North", null, null, null));
+        return client;
+    }
+
+    private static Task<HttpResponseMessage> Import(HttpClient c, string csv, bool dryRun = false) =>
+        c.PostAsync($"/api/coverage/import?dryRun={dryRun}", new StringContent(csv, Encoding.UTF8, "text/csv"));
+
+    [Fact]
+    public async Task Errors_import_nothing_and_are_reported_by_line()
+    {
+        using var factory = new ApiFactory();
+        var client = await Seeded(factory);
+        var csv = "Date,Facility,Provider\n2026-01-01,North,\"Smith, Jane\"\n2026-01-02,Nowhere,Bravo\n2026-01-03,North,Nobody\nnot-a-date,North,Bravo\n";
+        var result = await (await Import(client, csv)).Read<ImportResult>();
+        Assert.Equal(0, result.Imported);
+        Assert.Equal([3, 4, 5], result.Errors.Select(e => e.Line).ToArray());
+        Assert.Empty(await (await client.GetAsync("/api/coverage?from=2026-01-01&to=2026-12-31")).Read<List<Assignment>>());
+    }
+
+    [Fact]
+    public async Task Dry_run_checks_without_importing_then_import_sets_history_start()
+    {
+        using var factory = new ApiFactory();
+        var client = await Seeded(factory);
+        var csv = "provider,date,facility\n\"Smith, Jane\",2026-01-15,North\nBravo,1/16/2026,North\n";
+
+        var dry = await (await Import(client, csv, dryRun: true)).Read<ImportResult>();
+        Assert.Equal((true, 2, 0), (dry.DryRun, dry.Rows, dry.Imported));
+        Assert.Empty(await (await client.GetAsync("/api/coverage?from=2026-01-01&to=2026-12-31")).Read<List<Assignment>>());
+
+        var real = await (await Import(client, csv)).Read<ImportResult>();
+        Assert.Equal(2, real.Imported);
+        Assert.Equal(new DateOnly(2026, 1, 1), real.HistoryStartSetTo);
+        Assert.Equal(new DateOnly(2026, 1, 1), (await (await client.GetAsync("/api/settings/history-start")).Read<HistoryStartDto>()).Date);
+        Assert.Equal(2, (await (await client.GetAsync("/api/coverage?from=2026-01-01&to=2026-12-31")).Read<List<Assignment>>()).Count);
+    }
+
+    [Fact]
+    public async Task Conflicting_rows_are_rejected()
+    {
+        using var factory = new ApiFactory();
+        var client = await Seeded(factory);
+        await client.Post("/api/facilities", new FacilityInput("South", null, null, null));
+        var csv = "date,facility,provider\n2026-01-01,North,Bravo\n2026-01-01,North,\"Smith, Jane\"\n2026-01-02,North,Bravo\n2026-01-02,South,Bravo\n";
+        var result = await (await Import(client, csv)).Read<ImportResult>();
+        Assert.Equal(0, result.Imported);
+        Assert.Contains(result.Errors, e => e.Message.Contains("different provider"));
+        Assert.Contains(result.Errors, e => e.Message.Contains("covers 2 facilities"));
+    }
+}
+
+public class ScheduleWorkflowTests
+{
+    /// <summary>6 providers, 2 facilities, February 2027.</summary>
+    private static async Task<(HttpClient Client, int[] Providers, int[] Facilities)> Seeded(ApiFactory factory)
+    {
+        var client = await factory.LoggedInClient();
+        var providers = new List<int>();
+        foreach (var name in new[] { "Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot" })
+            providers.Add((await (await client.Post("/api/providers", new ProviderInput(name, null))).Read<ProviderRow>()).Id);
+        var facilities = new List<int>();
+        foreach (var name in new[] { "North", "South" })
+            facilities.Add((await (await client.Post("/api/facilities", new FacilityInput(name, null, null, null))).Read<FacilityRow>()).Id);
+        return (client, providers.ToArray(), facilities.ToArray());
+    }
+
+    [Fact]
+    public async Task Generate_edit_pin_resolve_publish_and_audit()
+    {
+        using var factory = new ApiFactory();
+        var (client, p, f) = await Seeded(factory);
+        var feb1 = new DateOnly(2027, 2, 1);
+
+        // Generate a draft.
+        var outcome = await (await client.Post("/api/schedules/generate", new GenerateRequest(2027, 2, 5))).Read<SolveOutcomeDto>();
+        // Identical providers with no preferences: the best schedule is found fast but often not proven best in time.
+        Assert.Contains(outcome.Status, new[] { SolveStatus.Optimal, SolveStatus.Feasible });
+        var id = outcome.ScheduleId!.Value;
+        var draft = await (await client.GetAsync($"/api/schedules/{id}")).Read<ScheduleDetailDto>();
+        Assert.True(draft.Evaluation.IsFeasible);
+        Assert.Equal(outcome.Objective, draft.Evaluation.TotalCost); // API score = solver objective
+        Assert.Equal(56, draft.Slots.Count);
+
+        // Hand edit: put a different provider on North, Feb 1 and pin it. The response is re-scored.
+        var current = draft.Slots.Single(s => s.FacilityId == f[0] && s.Date == feb1).ProviderId;
+        var southFeb1 = draft.Slots.Single(s => s.FacilityId == f[1] && s.Date == feb1).ProviderId;
+        var other = p.First(x => x != current && x != southFeb1);
+        var edited = await (await client.Put($"/api/schedules/{id}/slots/{f[0]}/{feb1:yyyy-MM-dd}", new SlotInput(other, null))).Read<ScheduleDetailDto>();
+        Assert.True(edited.Evaluation.TotalCost >= draft.Evaluation.TotalCost);
+        await client.Put($"/api/schedules/{id}/slots/{f[0]}/{feb1:yyyy-MM-dd}/pinned", new PinInput(true));
+
+        // Re-solve keeps the pin in a new draft.
+        var resolved = await (await client.Post($"/api/schedules/{id}/resolve", new ResolveRequest(5))).Read<SolveOutcomeDto>();
+        Assert.Contains(resolved.Status, new[] { SolveStatus.Optimal, SolveStatus.Feasible });
+        var second = await (await client.GetAsync($"/api/schedules/{resolved.ScheduleId}")).Read<ScheduleDetailDto>();
+        var pinnedSlot = second.Slots.Single(s => s.FacilityId == f[0] && s.Date == feb1);
+        Assert.Equal((other, true), (pinnedSlot.ProviderId, pinnedSlot.Pinned));
+        Assert.Equal(2, (await (await client.GetAsync("/api/schedules?year=2027&month=2")).Read<List<ScheduleRow>>()).Count);
+
+        // Publish; a second publish for the month is refused; the published one can't be deleted.
+        await (await client.PostAsync($"/api/schedules/{resolved.ScheduleId}/publish", null)).Read<ScheduleDetailDto>();
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsync($"/api/schedules/{id}/publish", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.DeleteAsync($"/api/schedules/{resolved.ScheduleId}")).StatusCode);
+
+        // Editing the published schedule is audited.
+        var feb2 = feb1.AddDays(1);
+        var slot = second.Slots.First(s => s.Date == feb2);
+        var busy = second.Slots.Where(s => s.Date == feb2).Select(s => s.ProviderId).ToHashSet();
+        await (await client.Put($"/api/schedules/{resolved.ScheduleId}/slots/{slot.FacilityId}/{feb2:yyyy-MM-dd}/backup",
+            new BackupInput(p.First(x => !busy.Contains(x)), "on standby"))).Read<ScheduleDetailDto>();
+        var audit = await (await client.GetAsync($"/api/schedules/{resolved.ScheduleId}/audit")).Read<List<AssignmentChangeRow>>();
+        Assert.Equal(("backup", "admin", "on standby"), (Assert.Single(audit).Field, audit[0].ChangedBy, audit[0].Reason));
+
+        // Both runs were recorded.
+        var runs = await (await client.GetAsync("/api/solver-runs?year=2027&month=2")).Read<List<SolverRunRow>>();
+        Assert.Equal(2, runs.Count);
+    }
+
+    [Fact]
+    public async Task Impossible_month_returns_conflicts_and_no_draft()
+    {
+        using var factory = new ApiFactory();
+        var (client, p, _) = await Seeded(factory);
+        var feb3 = new DateOnly(2027, 2, 3);
+        foreach (var provider in p.Take(3)) // three Musts, two facilities
+            await client.Put($"/api/preferences/dates/{provider}/{feb3:yyyy-MM-dd}", new PreferenceInput(DatePreference.Must));
+
+        var outcome = await (await client.Post("/api/schedules/generate", new GenerateRequest(2027, 2, 5))).Read<SolveOutcomeDto>();
+        Assert.Equal(SolveStatus.Infeasible, outcome.Status);
+        Assert.Null(outcome.ScheduleId);
+        var conflict = Assert.Single(outcome.Conflicts);
+        Assert.Equal(3, conflict.Items.Count);
+        Assert.All(conflict.Items, i => Assert.Equal(ConflictKind.Must, i.Kind));
+        Assert.Empty(await (await client.GetAsync("/api/schedules?year=2027&month=2")).Read<List<ScheduleRow>>());
+    }
+}

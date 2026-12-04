@@ -24,3 +24,6 @@ appsettings.*.local.json
 # OS / editor
 .DS_Store
 Thumbs.db
+
+# API data folder (local database)
+src/OnCall.Api/data/

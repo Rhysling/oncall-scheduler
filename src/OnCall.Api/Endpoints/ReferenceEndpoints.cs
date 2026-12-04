@@ -1,0 +1,87 @@
+using Microsoft.AspNetCore.Http.HttpResults;
+using OnCall.Data;
+using OnCall.Domain;
+
+namespace OnCall.Api.Endpoints;
+
+public sealed record ProviderInput(string Name, string? Notes);
+public sealed record FacilityInput(string Name, DateOnly? ActiveFrom, DateOnly? ActiveTo, string? Notes);
+public sealed record FtePeriodDto(DateOnly From, DateOnly? To, int FtePercent);
+public sealed record HolidayInput(string Name);
+public sealed record ClosureInput(string? Reason);
+
+/// <summary>Providers, FTE periods, facilities, holidays and facility closures.</summary>
+public static class ReferenceEndpoints
+{
+    public static void Map(RouteGroupBuilder api)
+    {
+        var providers = api.MapGroup("/providers").WithTags("Providers");
+        providers.MapGet("/", (ReferenceStore s) => TypedResults.Ok(s.Providers())).WithName("ListProviders");
+        providers.MapPost("/", (ProviderInput input, ReferenceStore s) =>
+        {
+            var id = s.AddProvider(Required(input.Name, "Name"), input.Notes);
+            return TypedResults.Created($"/api/providers/{id}", new ProviderRow(id, input.Name.Trim(), input.Notes));
+        }).WithName("AddProvider");
+        providers.MapPut("/{id:int}", (int id, ProviderInput input, ReferenceStore s) =>
+        {
+            s.UpdateProvider(new ProviderRow(id, Required(input.Name, "Name"), input.Notes));
+            return TypedResults.NoContent();
+        }).WithName("UpdateProvider");
+        providers.MapDelete("/{id:int}", (int id, ReferenceStore s) => { s.DeleteProvider(id); return TypedResults.NoContent(); })
+            .WithName("DeleteProvider");
+
+        providers.MapGet("/{id:int}/fte-periods", (int id, ReferenceStore s) =>
+            TypedResults.Ok(s.FtePeriods(id).Select(p => new FtePeriodDto(p.From, p.To, p.FtePercent)).ToList()))
+            .WithName("ListFtePeriods");
+        providers.MapPut("/{id:int}/fte-periods", (int id, List<FtePeriodDto> periods, ReferenceStore s) =>
+        {
+            if (periods.Any(p => p.FtePercent is < 0 or > 100)) throw new ArgumentException("FTE must be 0–100%.");
+            if (periods.Any(p => p.To < p.From)) throw new ArgumentException("An FTE period ends before it starts.");
+            s.SetFtePeriods(id, periods.Select(p => new FtePeriod(id, p.From, p.To, p.FtePercent)));
+            return TypedResults.NoContent();
+        }).WithName("SetFtePeriods");
+
+        var facilities = api.MapGroup("/facilities").WithTags("Facilities");
+        facilities.MapGet("/", (ReferenceStore s) => TypedResults.Ok(s.Facilities())).WithName("ListFacilities");
+        facilities.MapPost("/", (FacilityInput input, ReferenceStore s) =>
+        {
+            var id = s.AddFacility(Required(input.Name, "Name"), input.ActiveFrom, input.ActiveTo, input.Notes);
+            return TypedResults.Created($"/api/facilities/{id}", new FacilityRow(id, input.Name.Trim(), input.ActiveFrom, input.ActiveTo, input.Notes));
+        }).WithName("AddFacility");
+        facilities.MapPut("/{id:int}", (int id, FacilityInput input, ReferenceStore s) =>
+        {
+            s.UpdateFacility(new FacilityRow(id, Required(input.Name, "Name"), input.ActiveFrom, input.ActiveTo, input.Notes));
+            return TypedResults.NoContent();
+        }).WithName("UpdateFacility");
+        facilities.MapDelete("/{id:int}", (int id, ReferenceStore s) => { s.DeleteFacility(id); return TypedResults.NoContent(); })
+            .WithName("DeleteFacility");
+
+        facilities.MapGet("/closures", (DateOnly from, DateOnly to, ReferenceStore s) => TypedResults.Ok(s.Closures(from, to)))
+            .WithName("ListClosures");
+        facilities.MapPut("/{id:int}/closures/{date}", (int id, DateOnly date, ClosureInput input, ReferenceStore s) =>
+        {
+            s.SetClosure(id, date, input.Reason);
+            return TypedResults.NoContent();
+        }).WithName("SetClosure");
+        facilities.MapDelete("/{id:int}/closures/{date}", (int id, DateOnly date, ReferenceStore s) =>
+        {
+            s.DeleteClosure(id, date);
+            return TypedResults.NoContent();
+        }).WithName("DeleteClosure");
+
+        var holidays = api.MapGroup("/holidays").WithTags("Holidays");
+        holidays.MapGet("/", (DateOnly from, DateOnly to, ReferenceStore s) => TypedResults.Ok(s.Holidays(from, to))).WithName("ListHolidays");
+        holidays.MapPut("/{date}", (DateOnly date, HolidayInput input, ReferenceStore s) =>
+        {
+            if (date.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday)
+                throw new ArgumentException($"{date:yyyy-MM-dd} is a {date.DayOfWeek}; enter the observed weekday instead.");
+            s.SetHoliday(date, Required(input.Name, "Name"));
+            return TypedResults.NoContent();
+        }).WithName("SetHoliday");
+        holidays.MapDelete("/{date}", (DateOnly date, ReferenceStore s) => { s.DeleteHoliday(date); return TypedResults.NoContent(); })
+            .WithName("DeleteHoliday");
+    }
+
+    internal static string Required(string? value, string field) =>
+        string.IsNullOrWhiteSpace(value) ? throw new ArgumentException($"{field} is required.") : value.Trim();
+}

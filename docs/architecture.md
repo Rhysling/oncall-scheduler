@@ -91,7 +91,23 @@ oncall-scheduler/
     - **History** comes from the `coverage_of_record` view: actual coverage where recorded, otherwise the published schedule. Pre-go-live history is imported into `actual_coverage` with source `import`.
     - **Facilities** have an optional active date range. Days outside it, and individual closure dates, need no coverage.
     - **Loading a month:** `ProblemLoader` reads 12 months back. It leaves out providers inactive throughout that period, and any rule that names them.
-    - **Not yet built:** draft slots have a `pinned` flag, but the solver doesn't yet use pins when re-solving. That comes with the API's re-solve endpoint.
+    - **Pins:** a pinned slot is a hard rule when re-solving. A pin that clashes with another hard rule is reported as a conflict that names the pin.
+12. **API** (`src/OnCall.Api`): ASP.NET Core minimal APIs under `/api`, described by OpenAPI at `/openapi/v1.json` (Development only) so the SvelteKit client can be generated from it.
+    - **Sign-in:** a single admin account. The password is stored as a PBKDF2-SHA256 hash in configuration (`Auth:PasswordHash`); create one with `dotnet run --project src/OnCall.Api -- hash-password`. The session is an HttpOnly, SameSite=Strict cookie. Unauthenticated calls get 401, not a redirect. In Development only, with no hash configured, the login is admin/admin and a warning is logged; elsewhere the app refuses to start without a hash.
+    - **Errors** are ProblemDetails: 404 for an unknown id, 400 for invalid input, 409 for a database constraint (for example, deleting a published schedule).
+    - **Endpoint groups:**
+      - `auth`: login, logout, me
+      - `providers` (with FTE periods), `facilities` (with closures), `holidays`
+      - `preferences/dates`, `preferences/facilities`
+      - `rules`: the five custom rule types as one flat DTO with a `type` field, checked with the same validation the solver uses
+      - `settings`: scoring weights and history start date
+      - `coverage`: coverage of record, actual coverage, and CSV history import (`date,facility,provider`; names or ids; `dryRun` to check first; all-or-nothing; sets the history start date if it isn't set)
+      - `schedules`: generate, re-solve from a draft (keeps its pins and backups), edit a slot / backup / pin (each edit returns the re-scored schedule with backup warnings), publish, copy, rename, delete a draft, audit trail
+      - `solver-runs`: each run with its inputs saved as JSON
+    - **Solving:** one solve at a time (a queue of one). The time limit is 1–120 seconds, default 30. Every run is recorded; a draft is saved when a schedule was found.
+    - **Database:** `Database:Path` (default `data/oncall.db` under the app folder). Migrations run at startup.
+    - **The UI** will be served from `wwwroot`. Unknown `/api` paths return 404; any other path returns `index.html` for client-side routing.
+    - **Proof of optimality:** with many interchangeable providers and few preferences, CP-SAT finds the best schedule quickly but may not prove it is best before the time limit. The status is then Feasible, not Optimal. At real size with real preferences, solves usually finish proven in under 5 seconds.
 
 ## 5. Solver model sketch
 

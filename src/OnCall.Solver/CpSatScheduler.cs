@@ -74,6 +74,14 @@ public static partial class CpSatScheduler
                 model.AddAtMostOne(lits);
         }
 
+        // Hard: pinned assignments stay. A pin that breaks another hard rule has no variable → infeasible
+        // (the explainer then names the pin and the rule it collides with).
+        foreach (var pin in problem.Pins)
+        {
+            if (x.TryGetValue((pin.ProviderId, pin.FacilityId, pin.Date), out var v)) model.Add(v == 1);
+            else model.AddBoolOr([]);
+        }
+
         // Objective: the same per-term costs the Evaluator uses (CostModel).
         var objective = LinearExpr.NewBuilder();
         foreach (var ((p, f, d), v) in x)

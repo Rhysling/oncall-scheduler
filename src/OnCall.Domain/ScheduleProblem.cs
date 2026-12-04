@@ -55,6 +55,21 @@ public sealed class ScheduleProblem
 
     public ScoringWeights Weights { get; init; } = ScoringWeights.Default;
 
+    /// <summary>
+    /// Assignments the solver must keep (pinned slots of a draft being re-solved). A solver input only: the
+    /// Evaluator does not score pins.
+    /// </summary>
+    public IReadOnlyList<Assignment> Pins { get; init; } = [];
+
+    /// <summary>A copy of this problem with the given pins. (Explicit copy: the lookup caches below are not shared.)</summary>
+    public ScheduleProblem WithPins(IReadOnlyList<Assignment> pins) => new()
+    {
+        Year = Year, Month = Month, Providers = Providers, Facilities = Facilities,
+        DatePreferences = DatePreferences, FacilityPreferences = FacilityPreferences, NoCoverageNeeded = NoCoverageNeeded,
+        FtePeriods = FtePeriods, Holidays = Holidays, History = History, HistoryStartsOn = HistoryStartsOn,
+        AdHocRules = AdHocRules, Weights = Weights, Pins = pins,
+    };
+
     private ILookup<int, FtePeriod>? _fteByProvider;
     private readonly Dictionary<(int, DateOnly), DayOfWeekRule?> _weeklyRuleCache = new();
     private Dictionary<(int FacilityId, DateOnly Date), int>? _historyByFacilityDay;
@@ -184,6 +199,16 @@ public sealed class ScheduleProblem
         foreach (var a in History)
             if (a.Date >= FirstDay)
                 errors.Add($"History assignment on {a.Date:yyyy-MM-dd} is not before {FirstDay:yyyy-MM-dd}.");
+
+        foreach (var pin in Pins)
+        {
+            if (!providerIds.Contains(pin.ProviderId) || !facilityIds.Contains(pin.FacilityId) || !IsInMonth(pin.Date))
+                errors.Add($"Pinned assignment on {pin.Date:yyyy-MM-dd} refers to an unknown provider/facility or a date outside the month.");
+            else if (!RequiresCoverage(pin.FacilityId, pin.Date))
+                errors.Add($"Pinned assignment on {pin.Date:yyyy-MM-dd} is at a facility that needs no coverage that day.");
+        }
+        foreach (var dup in Pins.GroupBy(p => (p.FacilityId, p.Date)).Where(g => g.Count() > 1))
+            errors.Add($"Facility {dup.Key.FacilityId} has more than one pinned provider on {dup.Key.Date:yyyy-MM-dd}.");
 
         ValidateAdHocRules(errors, providerIds);
         return errors;

@@ -24,6 +24,8 @@ public enum ConflictKind
     ConsecutiveDays,
     /// <summary>Hard monthly day limit.</summary>
     MonthlyLimit,
+    /// <summary>A pinned assignment in a draft being re-solved.</summary>
+    Pinned,
 }
 
 /// <summary>One administrator-entered hard rule taking part in a conflict.</summary>
@@ -140,6 +142,15 @@ public static class InfeasibilityExplainer
                     model.Add(LinearExpr.Sum(vars) >= 1).OnlyEnforceIf(g);
                 }
             }
+        }
+
+        // Pinned assignments: one switch each.
+        foreach (var pin in problem.Pins)
+        {
+            if (!x.TryGetValue((pin.ProviderId, pin.FacilityId, pin.Date), out var v)) continue; // no coverage needed: nothing to pin
+            var g = Guard(new(ConflictKind.Pinned, pin.ProviderId, pin.FacilityId, pin.Date,
+                $"{providers[pin.ProviderId]} is pinned to {facilities[pin.FacilityId]} on {pin.Date:ddd MMM d}."));
+            model.Add(v == 1).OnlyEnforceIf(g);
         }
 
         // Hard ad hoc rules: one switch per rule (per provider for consecutive-day rules that cover everyone).

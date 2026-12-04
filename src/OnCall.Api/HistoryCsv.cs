@@ -1,0 +1,96 @@
+using System.Globalization;
+using System.Text;
+using OnCall.Domain;
+
+namespace OnCall.Api;
+
+public sealed record CsvError(int Line, string Message);
+
+/// <summary>
+/// Parses history CSV: a header row naming the columns date, facility and provider (any order, any case), then
+/// one row per covered facility-day. Facilities and providers are matched by name, ignoring case. Dates are
+/// yyyy-MM-dd or M/d/yyyy. Quoted fields ("Smith, Jane") are supported.
+/// </summary>
+public static class HistoryCsv
+{
+    private static readonly string[] DateFormats = ["yyyy-MM-dd", "M/d/yyyy", "MM/dd/yyyy"];
+
+    public static (List<Assignment> Rows, List<CsvError> Errors) Parse(
+        string text, IReadOnlyDictionary<string, int> providersByName, IReadOnlyDictionary<string, int> facilitiesByName)
+    {
+        var rows = new List<Assignment>();
+        var errors = new List<CsvError>();
+        var lines = text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+
+        var headerIndex = Array.FindIndex(lines, l => !string.IsNullOrWhiteSpace(l));
+        if (headerIndex < 0) return (rows, [new CsvError(1, "The file is empty.")]);
+        var header = Fields(lines[headerIndex]).Select(h => h.Trim().ToLowerInvariant()).ToList();
+        int Column(string name) => header.IndexOf(name);
+        var (dateCol, facilityCol, providerCol) = (Column("date"), Column("facility"), Column("provider"));
+        if (dateCol < 0 || facilityCol < 0 || providerCol < 0)
+            return (rows, [new CsvError(headerIndex + 1, "The first row must name the columns: date, facility, provider.")]);
+
+        var seen = new Dictionary<(int FacilityId, DateOnly Date), (int ProviderId, int Line)>();
+        for (var i = headerIndex + 1; i < lines.Length; i++)
+        {
+            if (string.IsNullOrWhiteSpace(lines[i])) continue;
+            var lineNo = i + 1;
+            var f = Fields(lines[i]);
+            string Field(int col) => col < f.Count ? f[col].Trim() : "";
+
+            var problems = new List<string>();
+            if (!DateOnly.TryParseExact(Field(dateCol), DateFormats, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
+                problems.Add($"'{Field(dateCol)}' is not a date (use yyyy-MM-dd)");
+            if (!facilitiesByName.TryGetValue(Field(facilityCol), out var facilityId))
+                problems.Add($"no facility named '{Field(facilityCol)}'");
+            if (!providersByName.TryGetValue(Field(providerCol), out var providerId))
+                problems.Add($"no provider named '{Field(providerCol)}'");
+            if (problems.Count > 0)
+            {
+                errors.Add(new CsvError(lineNo, string.Join("; ", problems) + "."));
+                continue;
+            }
+
+            if (seen.TryGetValue((facilityId, date), out var earlier))
+            {
+                if (earlier.ProviderId != providerId)
+                    errors.Add(new CsvError(lineNo, $"{Field(facilityCol)} on {date:yyyy-MM-dd} already has a different provider (line {earlier.Line})."));
+                continue; // an exact duplicate is harmless
+            }
+            seen[(facilityId, date)] = (providerId, lineNo);
+            rows.Add(new Assignment(facilityId, date, providerId));
+        }
+
+        // A provider can't cover two facilities on the same day.
+        foreach (var clash in rows.GroupBy(r => (r.ProviderId, r.Date)).Where(g => g.Count() > 1))
+        {
+            var name = providersByName.First(kv => kv.Value == clash.Key.ProviderId).Key;
+            errors.Add(new CsvError(seen[(clash.First().FacilityId, clash.Key.Date)].Line,
+                $"{name} covers {clash.Count()} facilities on {clash.Key.Date:yyyy-MM-dd}."));
+        }
+        return (rows, errors.OrderBy(e => e.Line).ToList());
+    }
+
+    /// <summary>Splits one CSV line, honoring double-quoted fields and "" escapes.</summary>
+    private static List<string> Fields(string line)
+    {
+        var fields = new List<string>();
+        var current = new StringBuilder();
+        var quoted = false;
+        for (var i = 0; i < line.Length; i++)
+        {
+            var c = line[i];
+            if (quoted)
+            {
+                if (c == '"' && i + 1 < line.Length && line[i + 1] == '"') { current.Append('"'); i++; }
+                else if (c == '"') quoted = false;
+                else current.Append(c);
+            }
+            else if (c == '"') quoted = true;
+            else if (c == ',') { fields.Add(current.ToString()); current.Clear(); }
+            else current.Append(c);
+        }
+        fields.Add(current.ToString());
+        return fields;
+    }
+}
