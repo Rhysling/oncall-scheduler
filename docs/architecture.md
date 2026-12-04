@@ -17,6 +17,7 @@ Status: draft, 2026-12-04. Sources: [preliminary-plan.md](preliminary-plan.md), 
   - Holidays: balanced over a rolling 12 months.
   - Backup coverage does not count toward any balancing.
 - **Users:** only the administrator for now. Provider self-service may come later, so record who entered each preference.
+- **Go-live history:** before the first run, the administrator enters past assignments: at least 12 months, to cover the holiday window. For the same period they also enter the matching holidays and provider FTE periods, because fair shares are computed from them. There is no cold start. `HistoryStartsOn` is set to the start of that imported period.
 - **Workflow:** generate → review score and explanation → edit by hand → re-score → publish. Every change after publishing is audited. Recorded actual coverage feeds future balancing.
 
 ## 2. Preference scales
