@@ -1,0 +1,22 @@
+# Normalize all text files to LF in the repo and the working tree.
+# LF suits the Linux Docker image / Fly.io deploy, and VS Code, .NET and Node all handle it on Windows.
+* text=auto eol=lf
+
+# Windows-only scripts need CRLF
+*.cmd text eol=crlf
+*.bat text eol=crlf
+
+# Binary files
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.webp binary
+*.woff binary
+*.woff2 binary
+*.pdf binary
+*.docx binary
+*.xlsx binary
+*.db binary
+*.sqlite binary
