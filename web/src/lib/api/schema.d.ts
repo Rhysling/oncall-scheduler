@@ -722,6 +722,7 @@ export interface components {
         };
         FacilityInput: {
             name: string;
+            code: string;
             /** Format: date */
             activeFrom: null | string;
             /** Format: date */
@@ -742,6 +743,7 @@ export interface components {
             /** Format: int32 */
             id: number;
             name: string;
+            code: string;
             /** Format: date */
             activeFrom: null | string;
             /** Format: date */
@@ -806,12 +808,14 @@ export interface components {
         };
         ProviderInput: {
             name: string;
+            code: string;
             notes: null | string;
         };
         ProviderRow: {
             /** Format: int32 */
             id: number;
             name: string;
+            code: string;
             notes: null | string;
         };
         ResolveRequest: {

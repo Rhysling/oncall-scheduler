@@ -10,8 +10,8 @@ public class ProblemLoaderTests
     /// <summary>Writes a sample problem into an empty database. Ids come out 1..n in order, matching the sample.</summary>
     private static void Seed(TestDb t, ScheduleProblem p)
     {
-        foreach (var provider in p.Providers) Assert.Equal(provider.Id, t.Reference.AddProvider(provider.Name));
-        foreach (var facility in p.Facilities) Assert.Equal(facility.Id, t.Reference.AddFacility(facility.Name));
+        foreach (var provider in p.Providers) Assert.Equal(provider.Id, t.Reference.AddProvider(provider.Name, provider.Code));
+        foreach (var facility in p.Facilities) Assert.Equal(facility.Id, t.Reference.AddFacility(facility.Name, facility.Code));
         foreach (var group in p.FtePeriods.GroupBy(x => x.ProviderId)) t.Reference.SetFtePeriods(group.Key, group);
         foreach (var ((providerId, date), value) in p.DatePreferences) t.Preferences.SetDatePreference(providerId, date, value);
         foreach (var ((providerId, facilityId), value) in p.FacilityPreferences) t.Preferences.SetFacilityPreference(providerId, facilityId, value);
@@ -51,10 +51,10 @@ public class ProblemLoaderTests
     public void Inactive_facility_days_need_no_coverage_and_departed_providers_are_left_out()
     {
         using var t = new TestDb();
-        var stays = t.Reference.AddProvider("Stays");
-        var left = t.Reference.AddProvider("Left");
+        var stays = t.Reference.AddProvider("Stays", "STA");
+        var left = t.Reference.AddProvider("Left", "LEF");
         t.Reference.SetFtePeriods(left, [new FtePeriod(left, new(2020, 1, 1), new(2021, 12, 31), 100)]);
-        var f = t.Reference.AddFacility("North", activeFrom: new(2027, 2, 15));
+        var f = t.Reference.AddFacility("North", "NOR", activeFrom: new(2027, 2, 15));
         t.Rules.Add(new KeepApartRule(stays, left, RuleStrength.Hard) { Id = 0 });
 
         var p = new ProblemLoader(t.Db).Load(2027, 2);
@@ -68,8 +68,8 @@ public class ProblemLoaderTests
     public void History_respects_the_history_start_setting()
     {
         using var t = new TestDb();
-        var a = t.Reference.AddProvider("Alpha");
-        var f = t.Reference.AddFacility("North");
+        var a = t.Reference.AddProvider("Alpha", "ALP");
+        var f = t.Reference.AddFacility("North", "NOR");
         t.Coverage.Import([new Assignment(f, new(2026, 12, 1), a), new Assignment(f, new(2027, 1, 15), a)]);
         t.Settings.SetHistoryStartsOn(new(2027, 1, 1));
 

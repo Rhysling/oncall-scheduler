@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Data.Sqlite;
+using OnCall.Data;
 
 namespace OnCall.Api;
 
@@ -15,6 +16,7 @@ public sealed class ApiExceptionHandler(IProblemDetailsService problemDetails, I
         var (status, title) = exception switch
         {
             KeyNotFoundException => (StatusCodes.Status404NotFound, "Not found"),
+            DuplicateValueException => (StatusCodes.Status409Conflict, "Already in use"),
             ArgumentException or InvalidOperationException or FormatException or InvalidDataException
                 or BadHttpRequestException => (StatusCodes.Status400BadRequest, "Request not valid"),
             SqliteException { SqliteErrorCode: 19 } => (StatusCodes.Status409Conflict, "Conflicts with existing data"), // SQLITE_CONSTRAINT

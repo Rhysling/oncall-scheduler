@@ -35,8 +35,8 @@ public class PinTests
         var problem = new ScheduleProblem
         {
             Year = 2027, Month = 2,
-            Providers = [new(1, "Alpha"), new(2, "Bravo")],
-            Facilities = [new(10, "North")],
+            Providers = [new(1, "Alpha", "ALP"), new(2, "Bravo", "BRA")],
+            Facilities = [new(10, "North", "NOR")],
             DatePreferences = new Dictionary<(int, DateOnly), int> { [(1, Feb1)] = DatePreference.Forbidden },
         }.WithPins([new Assignment(10, Feb1, 1)]);
 
@@ -52,8 +52,8 @@ public class PinTests
         var problem = new ScheduleProblem
         {
             Year = 2027, Month = 2,
-            Providers = [new(1, "Alpha"), new(2, "Bravo")],
-            Facilities = [new(10, "North")],
+            Providers = [new(1, "Alpha", "ALP"), new(2, "Bravo", "BRA")],
+            Facilities = [new(10, "North", "NOR")],
             NoCoverageNeeded = new HashSet<(int, DateOnly)> { (10, Feb1) },
         }.WithPins([new Assignment(10, Feb1, 1), new Assignment(10, Feb1.AddDays(1), 1), new Assignment(10, Feb1.AddDays(1), 2)]);
 
@@ -69,8 +69,8 @@ public class PinTests
         var problem = new ScheduleProblem
         {
             Year = 2027, Month = 2,
-            Providers = [new(1, "Alpha"), new(2, "Bravo"), new(3, "Charlie")],
-            Facilities = [new(10, "North"), new(11, "South")],
+            Providers = [new(1, "Alpha", "ALP"), new(2, "Bravo", "BRA"), new(3, "Charlie", "CHA")],
+            Facilities = [new(10, "North", "NOR"), new(11, "South", "SOU")],
             DatePreferences = new Dictionary<(int, DateOnly), int> { [(3, Feb1)] = DatePreference.Forbidden },
             FacilityPreferences = new Dictionary<(int, int), int> { [(3, 11)] = FacilityPreference.Cannot },
         };

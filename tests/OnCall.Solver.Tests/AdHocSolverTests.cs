@@ -14,8 +14,8 @@ public class AdHocSolverTests
     {
         Year = 2027,
         Month = 2,
-        Providers = Enumerable.Range(1, providers).Select(i => new Provider(i, $"P{i}")).ToList(),
-        Facilities = Enumerable.Range(10, facilities).Select(i => new Facility(i, $"F{i}")).ToList(),
+        Providers = Enumerable.Range(1, providers).Select(i => new Provider(i, $"P{i}", $"P{i}")).ToList(),
+        Facilities = Enumerable.Range(10, facilities).Select(i => new Facility(i, $"F{i}", $"F{i}")).ToList(),
         DatePreferences = datePrefs ?? [],
         History = history ?? [],
         AdHocRules = rules,

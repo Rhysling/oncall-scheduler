@@ -15,8 +15,8 @@ public class BalancingTests
     {
         Year = 2027,
         Month = 2,
-        Providers = [new(1, "Alpha"), new(2, "Bravo")],
-        Facilities = [new(10, "North")],
+        Providers = [new(1, "Alpha", "ALP"), new(2, "Bravo", "BRA")],
+        Facilities = [new(10, "North", "NOR")],
         FtePeriods = fte ?? [],
         History = history ?? [],
         Holidays = holidays ?? new HashSet<DateOnly>(),

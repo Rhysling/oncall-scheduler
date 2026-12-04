@@ -33,8 +33,8 @@ public class CpSatSchedulerTests
     {
         Year = 2027,
         Month = 2,
-        Providers = [new(1, "Alpha"), new(2, "Bravo")],
-        Facilities = [new(10, "North")],
+        Providers = [new(1, "Alpha", "ALP"), new(2, "Bravo", "BRA")],
+        Facilities = [new(10, "North", "NOR")],
         DatePreferences = datePrefs ?? [],
         FacilityPreferences = facilityPrefs ?? new Dictionary<(int, int), int> { [(1, 10)] = 5, [(2, 10)] = 5 },
     };
@@ -58,8 +58,8 @@ public class CpSatSchedulerTests
         var problem = new ScheduleProblem
         {
             Year = 2027, Month = 2,
-            Providers = [new(1, "Alpha"), new(2, "Bravo")],
-            Facilities = [new(10, "North"), new(11, "South")],
+            Providers = [new(1, "Alpha", "ALP"), new(2, "Bravo", "BRA")],
+            Facilities = [new(10, "North", "NOR"), new(11, "South", "SOU")],
             FacilityPreferences = new Dictionary<(int, int), int> { [(1, 10)] = 5, [(1, 11)] = 2, [(2, 10)] = 2, [(2, 11)] = 5 },
             // Both providers must work every day, so back-to-back weekends are unavoidable; test preferences only.
             Weights = new ScoringWeights(WeekendHandoff: 0, BackToBackWeekends: 0),
@@ -98,8 +98,8 @@ public class CpSatSchedulerTests
         var problem = new ScheduleProblem
         {
             Year = 2027, Month = 2,
-            Providers = [new(1, "Alpha")],
-            Facilities = [new(10, "North")],
+            Providers = [new(1, "Alpha", "ALP")],
+            Facilities = [new(10, "North", "NOR")],
             NoCoverageNeeded = new HashSet<(int, DateOnly)> { (10, Feb1) },
         };
         var result = CpSatScheduler.Solve(problem, Options);
@@ -131,8 +131,8 @@ public class CpSatSchedulerTests
         var problem = new ScheduleProblem
         {
             Year = 2027, Month = 2,
-            Providers = [new(1, "Alpha"), new(2, "Bravo")],
-            Facilities = [new(10, "North")],
+            Providers = [new(1, "Alpha", "ALP"), new(2, "Bravo", "BRA")],
+            Facilities = [new(10, "North", "NOR")],
             FtePeriods = [new FtePeriod(2, Feb1.AddDays(14), null, 100)], // Bravo joins Feb 15
         };
         var result = CpSatScheduler.Solve(problem, Options);
@@ -147,8 +147,8 @@ public class CpSatSchedulerTests
         var problem = new ScheduleProblem
         {
             Year = 2027, Month = 2,
-            Providers = [new(1, "Alpha"), new(2, "Bravo")],
-            Facilities = [new(10, "North")],
+            Providers = [new(1, "Alpha", "ALP"), new(2, "Bravo", "BRA")],
+            Facilities = [new(10, "North", "NOR")],
             History = Enumerable.Range(1, 10).Select(i => new Assignment(10, new DateOnly(2027, 1, i), 1)).ToList(),
             Weights = new ScoringWeights(BalanceTotalMonth: 0),
         };
@@ -167,8 +167,8 @@ public class CpSatSchedulerTests
         var problem = new ScheduleProblem
         {
             Year = 2027, Month = 2,
-            Providers = [new(1, "Alpha"), new(2, "Bravo")],
-            Facilities = [new(10, "North")],
+            Providers = [new(1, "Alpha", "ALP"), new(2, "Bravo", "BRA")],
+            Facilities = [new(10, "North", "NOR")],
             Weights = WeekendOnly,
         };
         var result = CpSatScheduler.Solve(problem, Options);
@@ -188,8 +188,8 @@ public class CpSatSchedulerTests
         var problem = new ScheduleProblem
         {
             Year = 2027, Month = 5,
-            Providers = [new(1, "Alpha"), new(2, "Bravo")],
-            Facilities = [new(10, "North")],
+            Providers = [new(1, "Alpha", "ALP"), new(2, "Bravo", "BRA")],
+            Facilities = [new(10, "North", "NOR")],
             History = [new Assignment(10, new DateOnly(2027, 4, 30), 1)],
             Weights = WeekendOnly,
         };

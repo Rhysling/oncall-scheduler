@@ -20,8 +20,8 @@ public class EvaluatorTests
     {
         Year = 2027,
         Month = 2,
-        Providers = [new(1, "Alpha"), new(2, "Bravo")],
-        Facilities = [new(10, "North")],
+        Providers = [new(1, "Alpha", "ALP"), new(2, "Bravo", "BRA")],
+        Facilities = [new(10, "North", "NOR")],
         DatePreferences = datePrefs ?? [],
         FacilityPreferences = facilityPrefs ?? new() { [(1, 10)] = 5, [(2, 10)] = 5 },
         NoCoverageNeeded = noCoverage ?? [],
@@ -66,8 +66,8 @@ public class EvaluatorTests
         var p = new ScheduleProblem
         {
             Year = 2027, Month = 2,
-            Providers = [new(1, "Alpha"), new(2, "Bravo")],
-            Facilities = [new(10, "North"), new(11, "South")],
+            Providers = [new(1, "Alpha", "ALP"), new(2, "Bravo", "BRA")],
+            Facilities = [new(10, "North", "NOR"), new(11, "South", "SOU")],
             Weights = PreferencesOnly,
         };
         var schedule = p.Days.SelectMany(d => new[] { new Assignment(10, d, 1), new Assignment(11, d, 2) }).ToList();

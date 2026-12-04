@@ -4,8 +4,10 @@ using OnCall.Domain;
 
 namespace OnCall.Api.Endpoints;
 
-public sealed record ProviderInput(string Name, string? Notes);
-public sealed record FacilityInput(string Name, DateOnly? ActiveFrom, DateOnly? ActiveTo, string? Notes);
+/// <param name="Code">2–5 characters, unique among providers (ignoring case).</param>
+public sealed record ProviderInput(string Name, string Code, string? Notes);
+/// <param name="Code">2–5 characters, unique among facilities (ignoring case).</param>
+public sealed record FacilityInput(string Name, string Code, DateOnly? ActiveFrom, DateOnly? ActiveTo, string? Notes);
 public sealed record FtePeriodDto(DateOnly From, DateOnly? To, int FtePercent);
 public sealed record HolidayInput(string Name);
 public sealed record ClosureInput(string? Reason);
@@ -19,12 +21,12 @@ public static class ReferenceEndpoints
         providers.MapGet("/", (ReferenceStore s) => TypedResults.Ok(s.Providers())).WithName("ListProviders");
         providers.MapPost("/", (ProviderInput input, ReferenceStore s) =>
         {
-            var id = s.AddProvider(Required(input.Name, "Name"), input.Notes);
-            return TypedResults.Created($"/api/providers/{id}", new ProviderRow(id, input.Name.Trim(), input.Notes));
+            var id = s.AddProvider(input.Name, input.Code, input.Notes);
+            return TypedResults.Created($"/api/providers/{id}", s.Providers().Single(p => p.Id == id));
         }).WithName("AddProvider");
         providers.MapPut("/{id:int}", (int id, ProviderInput input, ReferenceStore s) =>
         {
-            s.UpdateProvider(new ProviderRow(id, Required(input.Name, "Name"), input.Notes));
+            s.UpdateProvider(new ProviderRow(id, input.Name, input.Code, input.Notes));
             return TypedResults.NoContent();
         }).WithName("UpdateProvider");
         providers.MapDelete("/{id:int}", (int id, ReferenceStore s) => { s.DeleteProvider(id); return TypedResults.NoContent(); })
@@ -45,12 +47,12 @@ public static class ReferenceEndpoints
         facilities.MapGet("/", (ReferenceStore s) => TypedResults.Ok(s.Facilities())).WithName("ListFacilities");
         facilities.MapPost("/", (FacilityInput input, ReferenceStore s) =>
         {
-            var id = s.AddFacility(Required(input.Name, "Name"), input.ActiveFrom, input.ActiveTo, input.Notes);
-            return TypedResults.Created($"/api/facilities/{id}", new FacilityRow(id, input.Name.Trim(), input.ActiveFrom, input.ActiveTo, input.Notes));
+            var id = s.AddFacility(input.Name, input.Code, input.ActiveFrom, input.ActiveTo, input.Notes);
+            return TypedResults.Created($"/api/facilities/{id}", s.Facilities().Single(f => f.Id == id));
         }).WithName("AddFacility");
         facilities.MapPut("/{id:int}", (int id, FacilityInput input, ReferenceStore s) =>
         {
-            s.UpdateFacility(new FacilityRow(id, Required(input.Name, "Name"), input.ActiveFrom, input.ActiveTo, input.Notes));
+            s.UpdateFacility(new FacilityRow(id, input.Name, input.Code, input.ActiveFrom, input.ActiveTo, input.Notes));
             return TypedResults.NoContent();
         }).WithName("UpdateFacility");
         facilities.MapDelete("/{id:int}", (int id, ReferenceStore s) => { s.DeleteFacility(id); return TypedResults.NoContent(); })

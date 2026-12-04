@@ -19,8 +19,8 @@ public class AdHocRulesTests
     {
         Year = 2027,
         Month = 2,
-        Providers = [new(1, "Alpha"), new(2, "Bravo"), new(3, "Charlie")],
-        Facilities = [new(10, "North"), new(11, "South")],
+        Providers = [new(1, "Alpha", "ALP"), new(2, "Bravo", "BRA"), new(3, "Charlie", "CHA")],
+        Facilities = [new(10, "North", "NOR"), new(11, "South", "SOU")],
         DatePreferences = datePrefs ?? [],
         History = history ?? [],
         AdHocRules = rules,

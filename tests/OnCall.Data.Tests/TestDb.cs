@@ -8,10 +8,10 @@ public sealed class TestDb : IDisposable
     public string Path { get; } = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"oncall-test-{Guid.NewGuid():N}.db");
     public Db Db { get; }
 
-    public TestDb()
+    public TestDb(bool migrate = true)
     {
         Db = Db.ForFile(Path);
-        Migrator.Migrate(Db);
+        if (migrate) Migrator.Migrate(Db);
     }
 
     public ReferenceStore Reference => new(Db);

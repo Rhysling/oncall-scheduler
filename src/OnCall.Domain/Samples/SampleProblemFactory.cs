@@ -20,9 +20,13 @@ public static class SampleProblemFactory
         var rng = new Random(seed);
         var first = new DateOnly(year, month, 1);
         var providers = Enumerable.Range(1, providerCount)
-            .Select(i => new Provider(i, $"Provider {(char)('A' + (i - 1) % 26)}{(i > 26 ? (i - 1) / 26 : "")}"))
+            .Select(i =>
+            {
+                var tag = $"{(char)('A' + (i - 1) % 26)}{(i > 26 ? (i - 1) / 26 : "")}";
+                return new Provider(i, $"Provider {tag}", $"P{tag}");
+            })
             .ToList();
-        var facilities = Enumerable.Range(1, facilityCount).Select(i => new Facility(i, FacilityNames[i - 1])).ToList();
+        var facilities = Enumerable.Range(1, facilityCount).Select(i => new Facility(i, FacilityNames[i - 1], FacilityNames[i - 1][..3].ToUpperInvariant())).ToList();
         var days = Enumerable.Range(0, DateTime.DaysInMonth(year, month)).Select(first.AddDays).ToList();
 
         // Staffing: who is active when, at what FTE.

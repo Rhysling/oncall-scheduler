@@ -16,8 +16,8 @@ public class InfeasibilityExplainerTests
     {
         Year = 2027,
         Month = 2,
-        Providers = Enumerable.Range(1, providerCount).Select(i => new Provider(i, $"P{i}")).ToList(),
-        Facilities = [new(10, "North")],
+        Providers = Enumerable.Range(1, providerCount).Select(i => new Provider(i, $"P{i}", $"P{i}")).ToList(),
+        Facilities = [new(10, "North", "NOR")],
         DatePreferences = datePrefs ?? [],
         FacilityPreferences = facilityPrefs ?? [],
         FtePeriods = fte ?? [],

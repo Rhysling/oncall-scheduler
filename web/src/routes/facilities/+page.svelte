@@ -1,13 +1,14 @@
 <script lang="ts">
 	import { invalidate } from '$app/navigation';
+	import CodeInput from '#lib/components/CodeInput.svelte';
 	import { api, call, messageOf, type Closure, type Facility } from '#lib/api/client.ts';
 	import { dayLabel, shortDate } from '#lib/dates.ts';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
 
-	type Draft = { name: string; activeFrom: string; activeTo: string; notes: string };
-	const blank = (): Draft => ({ name: '', activeFrom: '', activeTo: '', notes: '' });
+	type Draft = { name: string; code: string; activeFrom: string; activeTo: string; notes: string };
+	const blank = (): Draft => ({ name: '', code: '', activeFrom: '', activeTo: '', notes: '' });
 
 	let error = $state('');
 	let busy = $state(false);
@@ -19,6 +20,7 @@
 
 	const toBody = (d: Draft) => ({
 		name: d.name.trim(),
+		code: d.code.trim(),
 		activeFrom: d.activeFrom || null,
 		activeTo: d.activeTo || null,
 		notes: d.notes.trim() || null
@@ -31,12 +33,14 @@
 		return 'always';
 	}
 
-	async function run(action: () => Promise<unknown>) {
+	/** Runs an API action, then reloads the page data; `afterReload` runs once the list shows the saved values. */
+	async function run(action: () => Promise<unknown>, afterReload?: () => void) {
 		busy = true;
 		error = '';
 		try {
 			await action();
 			await invalidate('app:facilities');
+			afterReload?.();
 		} catch (e) {
 			error = messageOf(e);
 		} finally {
@@ -56,6 +60,7 @@
 		editing = {
 			id: f.id,
 			name: f.name,
+			code: f.code,
 			activeFrom: f.activeFrom ?? '',
 			activeTo: f.activeTo ?? '',
 			notes: f.notes ?? ''
@@ -66,12 +71,14 @@
 		event.preventDefault();
 		const e = editing;
 		if (!e) return;
-		run(async () => {
-			await call(
-				api.PUT('/api/facilities/{id}', { params: { path: { id: e.id } }, body: toBody(e) })
-			);
-			editing = null;
-		});
+		run(
+			async () => {
+				await call(
+					api.PUT('/api/facilities/{id}', { params: { path: { id: e.id } }, body: toBody(e) })
+				);
+			},
+			() => (editing = null)
+		);
 	}
 
 	function remove(f: Facility) {
@@ -125,15 +132,18 @@
 
 <table>
 	<thead>
-		<tr><th>Name</th><th>Open</th><th>Notes</th><th></th></tr>
+		<tr><th>Name</th><th>Code</th><th>Open</th><th>Notes</th><th></th></tr>
 	</thead>
 	<tbody>
 		{#each data.facilities as f (f.id)}
 			{#if editing?.id === f.id}
 				<tr class="editing">
-					<td colspan="4">
+					<td colspan="5">
 						<form class="row form" onsubmit={save}>
 							<label class="field">Name <input bind:value={editing.name} required /></label>
+							<label class="field">
+								Code <CodeInput bind:value={editing.code} />
+							</label>
 							<label class="field">
 								Opens <input type="date" bind:value={editing.activeFrom} />
 							</label>
@@ -149,6 +159,7 @@
 			{:else}
 				<tr>
 					<td>{f.name}</td>
+					<td><span class="code">{f.code}</span></td>
 					<td>{activeText(f)}</td>
 					<td class="small">{f.notes ?? ''}</td>
 					<td class="row">
@@ -158,7 +169,7 @@
 				</tr>
 			{/if}
 		{:else}
-			<tr><td colspan="4" class="muted">No facilities yet.</td></tr>
+			<tr><td colspan="5" class="muted">No facilities yet.</td></tr>
 		{/each}
 	</tbody>
 </table>
@@ -166,6 +177,9 @@
 <h2>Add a facility</h2>
 <form class="row card form" onsubmit={add}>
 	<label class="field">Name <input bind:value={adding.name} required /></label>
+	<label class="field">
+		Code <CodeInput bind:value={adding.code} />
+	</label>
 	<label class="field">Opens (optional) <input type="date" bind:value={adding.activeFrom} /></label>
 	<label class="field">Closes (optional) <input type="date" bind:value={adding.activeTo} /></label>
 	<label class="field grow">Notes <input bind:value={adding.notes} /></label>

@@ -64,10 +64,18 @@ public class ReferenceApiTests
         using var factory = new ApiFactory();
         var client = await factory.LoggedInClient();
 
-        var created = await (await client.Post("/api/providers", new ProviderInput("Alpha", null))).Read<ProviderRow>();
-        Assert.Equal(HttpStatusCode.Conflict, (await client.Post("/api/providers", new ProviderInput("alpha", null))).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await client.Post("/api/providers", new ProviderInput(" ", null))).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await client.Put("/api/providers/999", new ProviderInput("X", null))).StatusCode);
+        var created = await (await client.Post("/api/providers", new ProviderInput(" Alpha ", " al ", null))).Read<ProviderRow>();
+        Assert.Equal(("Alpha", "AL"), (created.Name, created.Code)); // trimmed and upper-cased
+        Assert.Equal(HttpStatusCode.Conflict, (await client.Post("/api/providers", new ProviderInput("alpha", "AX", null))).StatusCode);
+        var sameCode = await client.Post("/api/providers", new ProviderInput("Bravo", "al", null));
+        Assert.Equal(HttpStatusCode.Conflict, sameCode.StatusCode);
+        Assert.Contains("already uses the code", await sameCode.Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.Post("/api/providers", new ProviderInput(" ", "BR", null))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.Post("/api/providers", new ProviderInput("Bravo", "B", null))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.Post("/api/providers", new ProviderInput("Bravo", "BRAVO1", null))).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.Put("/api/providers/999", new ProviderInput("X", "XX", null))).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.Put($"/api/providers/{created.Id}", new ProviderInput("Alpha", "alx", null))).StatusCode);
+        Assert.Equal("ALX", (await (await client.GetAsync("/api/providers")).Read<List<ProviderRow>>()).Single().Code); // edits too
 
         await client.Put($"/api/providers/{created.Id}/fte-periods", new[] { new FtePeriodDto(new(2026, 1, 1), null, 50) });
         var fte = await (await client.GetAsync($"/api/providers/{created.Id}/fte-periods")).Read<List<FtePeriodDto>>();
@@ -89,8 +97,8 @@ public class ReferenceApiTests
     {
         using var factory = new ApiFactory();
         var client = await factory.LoggedInClient();
-        var a = (await (await client.Post("/api/providers", new ProviderInput("Alpha", null))).Read<ProviderRow>()).Id;
-        var b = (await (await client.Post("/api/providers", new ProviderInput("Bravo", null))).Read<ProviderRow>()).Id;
+        var a = (await (await client.Post("/api/providers", new ProviderInput("Alpha", "ALP", null))).Read<ProviderRow>()).Id;
+        var b = (await (await client.Post("/api/providers", new ProviderInput("Bravo", "BRA", null))).Read<ProviderRow>()).Id;
 
         var bad = new RuleDto(0, RuleType.KeepApart, a, 999, null, null, RuleStrength.Hard, null, null, null, null, true, null);
         Assert.Equal(HttpStatusCode.BadRequest, (await client.Post("/api/rules", bad)).StatusCode);
@@ -112,9 +120,9 @@ public class HistoryImportTests
     private static async Task<HttpClient> Seeded(ApiFactory factory)
     {
         var client = await factory.LoggedInClient();
-        await client.Post("/api/providers", new ProviderInput("Smith, Jane", null));
-        await client.Post("/api/providers", new ProviderInput("Bravo", null));
-        await client.Post("/api/facilities", new FacilityInput("North", null, null, null));
+        await client.Post("/api/providers", new ProviderInput("Smith, Jane", "JS", null));
+        await client.Post("/api/providers", new ProviderInput("Bravo", "BRA", null));
+        await client.Post("/api/facilities", new FacilityInput("North", "NOR", null, null, null));
         return client;
     }
 
@@ -152,11 +160,25 @@ public class HistoryImportTests
     }
 
     [Fact]
+    public async Task Rows_can_use_codes_and_a_value_that_is_one_code_and_another_name_is_refused()
+    {
+        using var factory = new ApiFactory();
+        var client = await Seeded(factory);
+        var codes = "date,facility,provider\n2026-01-01,nor,js\n2026-01-02,North,BRA\n";
+        Assert.Equal(2, (await (await Import(client, codes, dryRun: true)).Read<ImportResult>()).Rows);
+
+        // A provider named "Bra" makes "BRA" ambiguous: Bravo's code, Bra's name.
+        await client.Post("/api/providers", new ProviderInput("Bra", "BR", null));
+        var result = await (await Import(client, codes, dryRun: true)).Read<ImportResult>();
+        Assert.Contains("one provider's code and another's name", Assert.Single(result.Errors).Message);
+    }
+
+    [Fact]
     public async Task Conflicting_rows_are_rejected()
     {
         using var factory = new ApiFactory();
         var client = await Seeded(factory);
-        await client.Post("/api/facilities", new FacilityInput("South", null, null, null));
+        await client.Post("/api/facilities", new FacilityInput("South", "SOU", null, null, null));
         var csv = "date,facility,provider\n2026-01-01,North,Bravo\n2026-01-01,North,\"Smith, Jane\"\n2026-01-02,North,Bravo\n2026-01-02,South,Bravo\n";
         var result = await (await Import(client, csv)).Read<ImportResult>();
         Assert.Equal(0, result.Imported);
@@ -173,10 +195,10 @@ public class ScheduleWorkflowTests
         var client = await factory.LoggedInClient();
         var providers = new List<int>();
         foreach (var name in new[] { "Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot" })
-            providers.Add((await (await client.Post("/api/providers", new ProviderInput(name, null))).Read<ProviderRow>()).Id);
+            providers.Add((await (await client.Post("/api/providers", new ProviderInput(name, name[..3].ToUpperInvariant(), null))).Read<ProviderRow>()).Id);
         var facilities = new List<int>();
         foreach (var name in new[] { "North", "South" })
-            facilities.Add((await (await client.Post("/api/facilities", new FacilityInput(name, null, null, null))).Read<FacilityRow>()).Id);
+            facilities.Add((await (await client.Post("/api/facilities", new FacilityInput(name, name[..3].ToUpperInvariant(), null, null, null))).Read<FacilityRow>()).Id);
         return (client, providers.ToArray(), facilities.ToArray());
     }
 

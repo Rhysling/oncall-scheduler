@@ -80,7 +80,7 @@ public static class RuleEndpoints
         var probe = new ScheduleProblem
         {
             Year = 2000, Month = 1,
-            Providers = reference.Providers().Select(p => new Provider(p.Id, p.Name)).ToList(),
+            Providers = reference.Providers().Select(p => new Provider(p.Id, p.Name, p.Code)).ToList(),
             Facilities = [],
             AdHocRules = [rule with { Id = 1 }],
         };

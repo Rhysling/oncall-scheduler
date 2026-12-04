@@ -300,7 +300,9 @@
 				<thead>
 					<tr>
 						<th>Day</th>
-						{#each facilities as f (f.id)}<th>{f.name}</th>{/each}
+						{#each facilities as f (f.id)}<th>
+								{f.name} <span class="code">{f.code}</span>
+							</th>{/each}
 					</tr>
 				</thead>
 				<tbody>
@@ -332,7 +334,7 @@
 													{@const elsewhere = workingAt.get(`${p.id}|${date}`)}
 													<option value={p.id}>
 														{p.name}{elsewhere != null && elsewhere !== f.id
-															? ` (at ${data.facilities.find((x) => x.id === elsewhere)?.name})`
+															? ` (at ${data.facilities.find((x) => x.id === elsewhere)?.code})`
 															: ''}
 													</option>
 												{/each}

@@ -16,8 +16,8 @@ public class WeekendRulesTests
     {
         Year = year,
         Month = month,
-        Providers = [new(1, "Alpha"), new(2, "Bravo"), new(3, "Charlie")],
-        Facilities = [new(10, "North")],
+        Providers = [new(1, "Alpha", "ALP"), new(2, "Bravo", "BRA"), new(3, "Charlie", "CHA")],
+        Facilities = [new(10, "North", "NOR")],
         History = history ?? [],
         NoCoverageNeeded = noCoverage ?? new HashSet<(int, DateOnly)>(),
         Weights = WeekendOnly,
@@ -112,8 +112,8 @@ public class WeekendRulesTests
         var p = new ScheduleProblem
         {
             Year = 2027, Month = 2,
-            Providers = [new(1, "Alpha"), new(2, "Bravo"), new(3, "Charlie")],
-            Facilities = [new(10, "North")],
+            Providers = [new(1, "Alpha", "ALP"), new(2, "Bravo", "BRA"), new(3, "Charlie", "CHA")],
+            Facilities = [new(10, "North", "NOR")],
             History = [new Assignment(10, new DateOnly(2027, 1, 31), 1)],
             HistoryStartsOn = new DateOnly(2027, 2, 1),
             Weights = WeekendOnly,

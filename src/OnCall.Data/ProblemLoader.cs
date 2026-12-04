@@ -28,7 +28,7 @@ public sealed class ProblemLoader(Db db)
         var providers = reference.Providers()
             .Where(p => !fteByProvider[p.Id].Any()
                         || fteByProvider[p.Id].Any(x => x.FtePercent > 0 && x.From <= last && (x.To is null || x.To >= lookBack)))
-            .Select(p => new Provider(p.Id, p.Name))
+            .Select(p => new Provider(p.Id, p.Name, p.Code))
             .ToList();
         var providerIds = providers.Select(p => p.Id).ToHashSet();
 
@@ -48,7 +48,7 @@ public sealed class ProblemLoader(Db db)
             Year = year,
             Month = month,
             Providers = providers,
-            Facilities = facilityRows.Select(f => new Facility(f.Id, f.Name)).ToList(),
+            Facilities = facilityRows.Select(f => new Facility(f.Id, f.Name, f.Code)).ToList(),
             DatePreferences = preferences.DatePreferences(first, last)
                 .Where(p => providerIds.Contains(p.ProviderId))
                 .ToDictionary(p => (p.ProviderId, p.Date), p => p.Value),

@@ -163,6 +163,8 @@ public sealed class ScheduleProblem
         var facilityIds = Facilities.Select(f => f.Id).ToHashSet();
         if (providerIds.Count != Providers.Count) errors.Add("Duplicate provider ids.");
         if (facilityIds.Count != Facilities.Count) errors.Add("Duplicate facility ids.");
+        CheckCodes("Provider", Providers.Select(p => (p.Id, p.Name, p.Code)), errors);
+        CheckCodes("Facility", Facilities.Select(f => (f.Id, f.Name, f.Code)), errors);
 
         foreach (var ((p, d), v) in DatePreferences)
         {
@@ -212,6 +214,16 @@ public sealed class ScheduleProblem
 
         ValidateAdHocRules(errors, providerIds);
         return errors;
+    }
+
+    private static void CheckCodes(string kind, IEnumerable<(int Id, string Name, string Code)> entities, List<string> errors)
+    {
+        var list = entities.ToList();
+        foreach (var e in list)
+            if (EntityCode.Problem(e.Code) is { } problem) errors.Add($"{kind} {e.Name} ({e.Id}): {problem}");
+        foreach (var group in list.Where(e => EntityCode.Problem(e.Code) is null)
+                     .GroupBy(e => e.Code.Trim(), EntityCode.Comparer).Where(g => g.Count() > 1))
+            errors.Add($"{kind} code \"{group.Key}\" is used by {string.Join(", ", group.Select(e => e.Name))}.");
     }
 
     private void ValidateAdHocRules(List<string> errors, HashSet<int> providerIds)

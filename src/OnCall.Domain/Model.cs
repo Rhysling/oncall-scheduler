@@ -1,8 +1,37 @@
 namespace OnCall.Domain;
 
-public sealed record Provider(int Id, string Name);
+/// <param name="Code">Short abbreviation (see <see cref="EntityCode"/>), unique among providers.</param>
+public sealed record Provider(int Id, string Name, string Code);
 
-public sealed record Facility(int Id, string Name);
+/// <param name="Code">Short abbreviation (see <see cref="EntityCode"/>), unique among facilities.</param>
+public sealed record Facility(int Id, string Name, string Code);
+
+/// <summary>
+/// The short code that identifies a provider or facility: 2–5 characters after trimming, required, and unique
+/// among providers (or among facilities). Codes are stored in upper case: <see cref="Normalize"/> converts them.
+/// </summary>
+public static class EntityCode
+{
+    public const int MinLength = 2;
+    public const int MaxLength = 5;
+
+    /// <summary>Why <paramref name="code"/> is not a valid code, or null when it is.</summary>
+    public static string? Problem(string? code)
+    {
+        var trimmed = code?.Trim() ?? "";
+        if (trimmed.Length == 0) return "Code is required.";
+        if (trimmed.Length is < MinLength or > MaxLength)
+            return $"Code must be {MinLength}–{MaxLength} characters (\"{trimmed}\" has {trimmed.Length}).";
+        return null;
+    }
+
+    /// <summary>The trimmed code in upper case; throws <see cref="ArgumentException"/> when it is not valid.</summary>
+    public static string Normalize(string? code) =>
+        Problem(code) is { } problem ? throw new ArgumentException(problem) : code!.Trim().ToUpperInvariant();
+
+    /// <summary>Codes are compared ignoring case (they are stored upper case, but input may not be).</summary>
+    public static readonly StringComparer Comparer = StringComparer.OrdinalIgnoreCase;
+}
 
 /// <summary>Provider <see cref="ProviderId"/> covers facility <see cref="FacilityId"/> for the whole of <see cref="Date"/>.</summary>
 public sealed record Assignment(int FacilityId, DateOnly Date, int ProviderId);

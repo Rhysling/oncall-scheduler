@@ -229,3 +229,12 @@ label.field > :is(input, select, textarea) {
 	clip: rect(0 0 0 0);
 	white-space: nowrap;
 }
+
+/* A provider or facility code (2–5 characters). */
+.code {
+	font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+	font-size: 0.85em;
+	font-weight: 600;
+	letter-spacing: 0.02em;
+	color: var(--muted);
+}

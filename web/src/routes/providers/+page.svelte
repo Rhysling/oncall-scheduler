@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { invalidate } from '$app/navigation';
+	import CodeInput from '#lib/components/CodeInput.svelte';
 	import { api, call, messageOf, type FtePeriod, type Provider } from '#lib/api/client.ts';
 	import { shortDate, toIso } from '#lib/dates.ts';
 	import type { PageProps } from './$types';
@@ -12,14 +13,19 @@
 	let error = $state('');
 	let busy = $state(false);
 	let newName = $state('');
+	let newCode = $state('');
 	let newNotes = $state('');
 	let newFrom = $state(today);
 	let newFte = $state(100);
 
 	/** The provider being edited, with working copies of its fields. */
-	let editing = $state<{ id: number; name: string; notes: string; periods: FtePeriod[] } | null>(
-		null
-	);
+	let editing = $state<{
+		id: number;
+		name: string;
+		code: string;
+		notes: string;
+		periods: FtePeriod[];
+	} | null>(null);
 
 	function currentFte(id: number): string {
 		const p = (data.fte.get(id) ?? []).find((x) => x.from <= today && (!x.to || x.to >= today));
@@ -30,12 +36,14 @@
 		return `${p.ftePercent}% from ${shortDate(p.from)}${p.to ? ` to ${shortDate(p.to)}` : ''}`;
 	}
 
-	async function run(action: () => Promise<void>) {
+	/** Runs an API action, then reloads the list; `afterReload` runs once the list shows the saved values. */
+	async function run(action: () => Promise<void>, afterReload?: () => void) {
 		busy = true;
 		error = '';
 		try {
 			await action();
 			await invalidate('app:providers');
+			afterReload?.();
 		} catch (e) {
 			error = messageOf(e);
 		} finally {
@@ -48,7 +56,7 @@
 		run(async () => {
 			const created = await call(
 				api.POST('/api/providers', {
-					body: { name: newName.trim(), notes: newNotes.trim() || null }
+					body: { name: newName.trim(), code: newCode.trim(), notes: newNotes.trim() || null }
 				})
 			);
 			await call(
@@ -58,6 +66,7 @@
 				})
 			);
 			newName = '';
+			newCode = '';
 			newNotes = '';
 		});
 	}
@@ -66,6 +75,7 @@
 		editing = {
 			id: p.id,
 			name: p.name,
+			code: p.code,
 			notes: p.notes ?? '',
 			periods: (data.fte.get(p.id) ?? []).map((x) => ({ ...x }))
 		};
@@ -75,25 +85,27 @@
 		event.preventDefault();
 		const e = editing;
 		if (!e) return;
-		run(async () => {
-			await call(
-				api.PUT('/api/providers/{id}', {
-					params: { path: { id: e.id } },
-					body: { name: e.name.trim(), notes: e.notes.trim() || null }
-				})
-			);
-			await call(
-				api.PUT('/api/providers/{id}/fte-periods', {
-					params: { path: { id: e.id } },
-					body: e.periods.map((p) => ({
-						from: p.from,
-						to: p.to || null,
-						ftePercent: Number(p.ftePercent)
-					}))
-				})
-			);
-			editing = null;
-		});
+		run(
+			async () => {
+				await call(
+					api.PUT('/api/providers/{id}', {
+						params: { path: { id: e.id } },
+						body: { name: e.name.trim(), code: e.code.trim(), notes: e.notes.trim() || null }
+					})
+				);
+				await call(
+					api.PUT('/api/providers/{id}/fte-periods', {
+						params: { path: { id: e.id } },
+						body: e.periods.map((p) => ({
+							from: p.from,
+							to: p.to || null,
+							ftePercent: Number(p.ftePercent)
+						}))
+					})
+				);
+			},
+			() => (editing = null)
+		);
 	}
 
 	function remove(p: Provider) {
@@ -123,16 +135,19 @@
 
 <table>
 	<thead>
-		<tr><th>Name</th><th>FTE today</th><th>FTE periods</th><th>Notes</th><th></th></tr>
+		<tr><th>Name</th><th>Code</th><th>FTE today</th><th>FTE periods</th><th>Notes</th><th></th></tr>
 	</thead>
 	<tbody>
 		{#each data.providers as p (p.id)}
 			{#if editing?.id === p.id}
 				<tr class="editing">
-					<td colspan="5">
+					<td colspan="6">
 						<form class="edit" onsubmit={save}>
 							<div class="row">
 								<label class="field">Name <input bind:value={editing.name} required /></label>
+								<label class="field">
+									Code <CodeInput bind:value={editing.code} />
+								</label>
 								<label class="field grow">Notes <input bind:value={editing.notes} /></label>
 							</div>
 							<fieldset>
@@ -182,6 +197,7 @@
 			{:else}
 				<tr>
 					<td>{p.name}</td>
+					<td><span class="code">{p.code}</span></td>
 					<td>{currentFte(p.id)}</td>
 					<td class="small">
 						{#each data.fte.get(p.id) ?? [] as period, i (i)}<div>
@@ -196,7 +212,7 @@
 				</tr>
 			{/if}
 		{:else}
-			<tr><td colspan="5" class="muted">No providers yet.</td></tr>
+			<tr><td colspan="6" class="muted">No providers yet.</td></tr>
 		{/each}
 	</tbody>
 </table>
@@ -204,6 +220,9 @@
 <h2>Add a provider</h2>
 <form class="row card add" onsubmit={add}>
 	<label class="field">Name <input bind:value={newName} required /></label>
+	<label class="field">
+		Code <CodeInput bind:value={newCode} />
+	</label>
 	<label class="field">Works from <input type="date" bind:value={newFrom} required /></label>
 	<label class="field">
 		FTE % <input type="number" min="0" max="100" bind:value={newFte} required style="width: 6rem" />

@@ -5,6 +5,7 @@ Status: draft, 2026-12-04. Sources: [preliminary-plan.md](preliminary-plan.md), 
 ## 1. Requirements as understood
 
 - **Unit of coverage:** one calendar day, at one facility, by one provider. Every facility needs exactly one provider on each day it requires coverage. A facility can be marked as not needing coverage on particular dates. A provider covers at most one facility per day.
+- **Identification:** each provider and each facility has an id, a name and a **code**. The code is an abbreviation that identifies it where space is short. It is required, 2–5 characters, and always upper case: whatever is typed or sent to the API is trimmed and converted to upper case on entry and edit. Codes are unique among providers and among facilities, ignoring case. A provider and a facility may share a code. Names are also unique within each kind, ignoring case.
 - **Provider active dates:** a provider can join or leave partway through a month. They can only be assigned within their active dates, and their balancing share is reduced in proportion to the time they are active.
 - **Backup provider:** optional for each facility and day, entered by hand by the administrator. The solver never assigns it.
 - **Scheduling period:** one calendar month per run. Rules that look across months (weekends, balancing) read earlier months as fixed history.
@@ -80,28 +81,31 @@ oncall-scheduler/
 9. **Deployment:** Fly.io, with a volume for SQLite. Backups go through Litestream (or a scheduled snapshot) to Tigris or S3. The app runs behind cookie login for a single admin account.
 10. **API contract:** ASP.NET publishes OpenAPI, and the TypeScript client for `web/` is generated from it.
 11. **Data layer** (`OnCall.Data`): raw SQL over `Microsoft.Data.Sqlite`.
-    - **Migrations:** numbered scripts embedded as `Migrations/NNNN_name.sql`, applied by `Migrator` and recorded in `schema_version`.
+    - **Migrations:** numbered scripts embedded as `Migrations/NNNN_name.sql`, applied by `Migrator` and recorded in `schema_version`. Each script is applied once, so later changes go in a new script; a released one is never edited. `0002_entity_codes` added the provider and facility codes and gave existing rows a code: the first three letters of the name in upper case, or `P<id>` / `F<id>` where that is too short or shared. `0003_upper_case_codes` upper-cased any existing codes.
     - **Stores:** `ReferenceStore`, `PreferenceStore`, `RuleStore`, `SettingsStore`, `ScheduleStore`, `CoverageStore` and `SolverRunStore`, each with its own raw SQL. `ProblemLoader` builds a month's `ScheduleProblem`, and `ProblemSnapshot` saves a run's inputs as JSON.
     - **Rules the database enforces:**
       - at most one published schedule per month (unique partial index)
       - a published schedule cannot be deleted or un-published (triggers)
       - `assignment_change` accepts new rows only (triggers)
+      - provider and facility names and codes are unique ignoring case (`COLLATE NOCASE` unique constraint / index)
+      - codes are 2–5 upper-case characters with no surrounding spaces (triggers; SQLite cannot add a CHECK to an existing table, and its `upper()` covers ASCII letters only)
       - holidays must fall Monday–Friday (CHECK)
       - every JSON column must be valid JSON (CHECK)
+    - **Duplicates:** `ReferenceStore` checks names and codes before writing and throws `DuplicateValueException` with a readable message (for example "Another provider already uses the code "BAK" (Baker).").
     - **History** comes from the `coverage_of_record` view: actual coverage where recorded, otherwise the published schedule. Pre-go-live history is imported into `actual_coverage` with source `import`.
     - **Facilities** have an optional active date range. Days outside it, and individual closure dates, need no coverage.
     - **Loading a month:** `ProblemLoader` reads 12 months back. It leaves out providers inactive throughout that period, and any rule that names them.
     - **Pins:** a pinned slot is a hard rule when re-solving. A pin that clashes with another hard rule is reported as a conflict that names the pin.
 12. **API** (`src/OnCall.Api`): ASP.NET Core minimal APIs under `/api`, described by OpenAPI at `/openapi/v1.json` (Development only) so the SvelteKit client can be generated from it.
     - **Sign-in:** a single admin account. The password is stored as a PBKDF2-SHA256 hash in configuration (`Auth:PasswordHash`); create one with `dotnet run --project src/OnCall.Api -- hash-password`. The session is an HttpOnly, SameSite=Strict cookie. Unauthenticated calls get 401, not a redirect. In Development only, with no hash configured, the login is admin/admin and a warning is logged; elsewhere the app refuses to start without a hash.
-    - **Errors** are ProblemDetails: 404 for an unknown id, 400 for invalid input, 409 for a database constraint (for example, deleting a published schedule).
+    - **Errors** are ProblemDetails: 404 for an unknown id, 400 for invalid input (including a code that isn't 2–5 characters), 409 for a name or code already in use or a database constraint (for example, deleting a published schedule).
     - **Endpoint groups:**
       - `auth`: login, logout, me
-      - `providers` (with FTE periods), `facilities` (with closures), `holidays`
+      - `providers` (with FTE periods) and `facilities` (with closures), each with name, code and notes; `holidays`
       - `preferences/dates`, `preferences/facilities`
       - `rules`: the five custom rule types as one flat DTO with a `type` field, checked with the same validation the solver uses
       - `settings`: scoring weights and history start date
-      - `coverage`: coverage of record, actual coverage, and CSV history import (`date,facility,provider`; names or ids; `dryRun` to check first; all-or-nothing; sets the history start date if it isn't set)
+      - `coverage`: coverage of record, actual coverage, and CSV history import (`date,facility,provider`; each facility and provider by code or name, ignoring case (a code may be written in any case in the file; import never creates or changes codes), and a value that is one entity's code and another's name is refused as ambiguous; `dryRun` to check first; all-or-nothing; sets the history start date if it isn't set)
       - `schedules`: generate, re-solve from a draft (keeps its pins and backups), edit a slot / backup / pin (each edit returns the re-scored schedule with backup warnings), publish, copy, rename, delete a draft, audit trail
       - `solver-runs`: each run with its inputs saved as JSON
     - **Solving:** one solve at a time (a queue of one). The time limit is 1–120 seconds, default 30. Every run is recorded; a draft is saved when a schedule was found.
@@ -115,6 +119,8 @@ oncall-scheduler/
     - **Session:** the root layout loads `/api/auth/me` and sends signed-out users to `/login?next=…`. Page loads wait for that check. A 401 from any other call (an expired session) also goes to sign-in.
     - **Screens so far:** sign-in; schedules for a month (generate, solver runs); one schedule (day × facility grid with provider, pin and backup per slot; score with plain-language breakdown, hard-rule violations and backup warnings; per-provider days, weekend days and holidays; re-solve, copy, rename, publish, delete; audit trail with a reason for changes to a published schedule); providers with FTE periods; facilities with open dates and days without coverage; holidays.
     - **Still to build:** date and facility preferences, custom rules, history import, scoring weights and history start date.
+    - **Code fields** upper-case letters as they are typed (`CodeInput`).
+    - **Codes** appear on the Providers and Facilities pages, in the schedule grid's column headers, and in the "(at …)" hint in a slot's provider list.
     - **Grid cost badges** leave out facility-preference costs. At the default preference every assignment costs the same, so they'd mark every cell.
 
 ## 5. Solver model sketch

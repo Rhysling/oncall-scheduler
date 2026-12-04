@@ -8,7 +8,7 @@ public sealed record CsvError(int Line, string Message);
 
 /// <summary>
 /// Parses history CSV: a header row naming the columns date, facility and provider (any order, any case), then
-/// one row per covered facility-day. Facilities and providers are matched by name, ignoring case. Dates are
+/// one row per covered facility-day. Facilities and providers are matched by code or name, ignoring case. Dates are
 /// yyyy-MM-dd or M/d/yyyy. Quoted fields ("Smith, Jane") are supported.
 /// </summary>
 public static class HistoryCsv
@@ -16,8 +16,12 @@ public static class HistoryCsv
     private static readonly string[] DateFormats = ["yyyy-MM-dd", "M/d/yyyy", "MM/dd/yyyy"];
 
     public static (List<Assignment> Rows, List<CsvError> Errors) Parse(
-        string text, IReadOnlyDictionary<string, int> providersByName, IReadOnlyDictionary<string, int> facilitiesByName)
+        string text, IReadOnlyList<(int Id, string Name, string Code)> providers,
+        IReadOnlyList<(int Id, string Name, string Code)> facilities)
     {
+        var providerIndex = Index(providers);
+        var facilityIndex = Index(facilities);
+        var providerName = providers.ToDictionary(p => p.Id, p => p.Name);
         var rows = new List<Assignment>();
         var errors = new List<CsvError>();
         var lines = text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
@@ -41,10 +45,8 @@ public static class HistoryCsv
             var problems = new List<string>();
             if (!DateOnly.TryParseExact(Field(dateCol), DateFormats, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
                 problems.Add($"'{Field(dateCol)}' is not a date (use yyyy-MM-dd)");
-            if (!facilitiesByName.TryGetValue(Field(facilityCol), out var facilityId))
-                problems.Add($"no facility named '{Field(facilityCol)}'");
-            if (!providersByName.TryGetValue(Field(providerCol), out var providerId))
-                problems.Add($"no provider named '{Field(providerCol)}'");
+            var facilityId = Find(facilityIndex, "facility", Field(facilityCol), problems);
+            var providerId = Find(providerIndex, "provider", Field(providerCol), problems);
             if (problems.Count > 0)
             {
                 errors.Add(new CsvError(lineNo, string.Join("; ", problems) + "."));
@@ -64,11 +66,28 @@ public static class HistoryCsv
         // A provider can't cover two facilities on the same day.
         foreach (var clash in rows.GroupBy(r => (r.ProviderId, r.Date)).Where(g => g.Count() > 1))
         {
-            var name = providersByName.First(kv => kv.Value == clash.Key.ProviderId).Key;
+            var name = providerName[clash.Key.ProviderId];
             errors.Add(new CsvError(seen[(clash.First().FacilityId, clash.Key.Date)].Line,
                 $"{name} covers {clash.Count()} facilities on {clash.Key.Date:yyyy-MM-dd}."));
         }
         return (rows, errors.OrderBy(e => e.Line).ToList());
+    }
+
+    /// <summary>Code or name → id, ignoring case. Null marks a value that is one entity's code and another's name.</summary>
+    private static Dictionary<string, int?> Index(IEnumerable<(int Id, string Name, string Code)> entities)
+    {
+        var index = new Dictionary<string, int?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (id, name, code) in entities)
+        foreach (var key in new[] { code, name })
+            index[key] = index.TryGetValue(key, out var existing) && existing != id ? null : id;
+        return index;
+    }
+
+    private static int Find(Dictionary<string, int?> index, string kind, string value, List<string> problems)
+    {
+        if (!index.TryGetValue(value, out var id)) problems.Add($"no {kind} with the code or name '{value}'");
+        else if (id is null) problems.Add($"'{value}' is one {kind}'s code and another's name; use the other one");
+        return id ?? 0;
     }
 
     /// <summary>Splits one CSV line, honoring double-quoted fields and "" escapes.</summary>

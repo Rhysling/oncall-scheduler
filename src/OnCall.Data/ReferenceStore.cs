@@ -2,9 +2,9 @@ using OnCall.Domain;
 
 namespace OnCall.Data;
 
-public sealed record ProviderRow(int Id, string Name, string? Notes);
+public sealed record ProviderRow(int Id, string Name, string Code, string? Notes);
 
-public sealed record FacilityRow(int Id, string Name, DateOnly? ActiveFrom, DateOnly? ActiveTo, string? Notes)
+public sealed record FacilityRow(int Id, string Name, string Code, DateOnly? ActiveFrom, DateOnly? ActiveTo, string? Notes)
 {
     public bool IsActiveOn(DateOnly d) => (ActiveFrom is null || d >= ActiveFrom) && (ActiveTo is null || d <= ActiveTo);
 }
@@ -13,22 +13,36 @@ public sealed record HolidayRow(DateOnly Date, string Name);
 
 public sealed record ClosureRow(int FacilityId, DateOnly Date, string? Reason);
 
+/// <summary>A name or code that another provider (or facility) already uses. The API answers 409.</summary>
+public sealed class DuplicateValueException(string message) : Exception(message);
+
 /// <summary>Providers, facilities, FTE periods, holidays and facility closures.</summary>
 public sealed class ReferenceStore(Db db)
 {
     // ---- Providers ----
 
-    public int AddProvider(string name, string? notes = null)
+    /// <summary>Adds a provider. The name is required; the code must satisfy <see cref="EntityCode"/>.</summary>
+    public int AddProvider(string name, string code, string? notes = null)
     {
+        (name, code) = (RequireName(name), EntityCode.Normalize(code));
         using var s = db.Open();
-        return (int)s.Insert("INSERT INTO provider (name, notes) VALUES ($name, $notes)", ("$name", name), ("$notes", notes));
+        s.Begin();
+        RequireUnique(s, "provider", null, name, code);
+        var id = (int)s.Insert("INSERT INTO provider (name, code, notes) VALUES ($name, $code, $notes)",
+            ("$name", name), ("$code", code), ("$notes", notes));
+        s.Commit();
+        return id;
     }
 
     public void UpdateProvider(ProviderRow p)
     {
+        var (name, code) = (RequireName(p.Name), EntityCode.Normalize(p.Code));
         using var s = db.Open();
-        RequireOne(s.Execute("UPDATE provider SET name = $name, notes = $notes WHERE id = $id",
-            ("$id", p.Id), ("$name", p.Name), ("$notes", p.Notes)), "provider", p.Id);
+        s.Begin();
+        RequireUnique(s, "provider", p.Id, name, code);
+        RequireOne(s.Execute("UPDATE provider SET name = $name, code = $code, notes = $notes WHERE id = $id",
+            ("$id", p.Id), ("$name", name), ("$code", code), ("$notes", p.Notes)), "provider", p.Id);
+        s.Commit();
     }
 
     /// <summary>Fails (foreign key) if the provider appears in any schedule, coverage record or audit row.</summary>
@@ -41,24 +55,38 @@ public sealed class ReferenceStore(Db db)
     public List<ProviderRow> Providers()
     {
         using var s = db.Open();
-        return s.Query("SELECT id, name, notes FROM provider ORDER BY name",
-            r => new ProviderRow(r.Int("id"), r.Text("name"), r.TextOrNull("notes")));
+        return s.Query("SELECT id, name, code, notes FROM provider ORDER BY name",
+            r => new ProviderRow(r.Int("id"), r.Text("name"), r.Text("code"), r.TextOrNull("notes")));
     }
 
     // ---- Facilities ----
 
-    public int AddFacility(string name, DateOnly? activeFrom = null, DateOnly? activeTo = null, string? notes = null)
+    /// <summary>Adds a facility. The name is required; the code must satisfy <see cref="EntityCode"/>.</summary>
+    public int AddFacility(string name, string code, DateOnly? activeFrom = null, DateOnly? activeTo = null, string? notes = null)
     {
+        (name, code) = (RequireName(name), EntityCode.Normalize(code));
         using var s = db.Open();
-        return (int)s.Insert("INSERT INTO facility (name, active_from, active_to, notes) VALUES ($name, $from, $to, $notes)",
-            ("$name", name), ("$from", activeFrom), ("$to", activeTo), ("$notes", notes));
+        s.Begin();
+        RequireUnique(s, "facility", null, name, code);
+        var id = (int)s.Insert("INSERT INTO facility (name, code, active_from, active_to, notes) VALUES ($name, $code, $from, $to, $notes)",
+            ("$name", name), ("$code", code), ("$from", activeFrom), ("$to", activeTo), ("$notes", notes));
+        s.Commit();
+        return id;
     }
 
     public void UpdateFacility(FacilityRow f)
     {
+        var (name, code) = (RequireName(f.Name), EntityCode.Normalize(f.Code));
         using var s = db.Open();
-        RequireOne(s.Execute("UPDATE facility SET name = $name, active_from = $from, active_to = $to, notes = $notes WHERE id = $id",
-            ("$id", f.Id), ("$name", f.Name), ("$from", f.ActiveFrom), ("$to", f.ActiveTo), ("$notes", f.Notes)), "facility", f.Id);
+        s.Begin();
+        RequireUnique(s, "facility", f.Id, name, code);
+        RequireOne(s.Execute("""
+            UPDATE facility SET name = $name, code = $code, active_from = $from, active_to = $to, notes = $notes
+            WHERE id = $id
+            """,
+            ("$id", f.Id), ("$name", name), ("$code", code), ("$from", f.ActiveFrom), ("$to", f.ActiveTo), ("$notes", f.Notes)),
+            "facility", f.Id);
+        s.Commit();
     }
 
     public void DeleteFacility(int id)
@@ -70,8 +98,23 @@ public sealed class ReferenceStore(Db db)
     public List<FacilityRow> Facilities()
     {
         using var s = db.Open();
-        return s.Query("SELECT id, name, active_from, active_to, notes FROM facility ORDER BY name",
-            r => new FacilityRow(r.Int("id"), r.Text("name"), r.DateOrNull("active_from"), r.DateOrNull("active_to"), r.TextOrNull("notes")));
+        return s.Query("SELECT id, name, code, active_from, active_to, notes FROM facility ORDER BY name",
+            r => new FacilityRow(r.Int("id"), r.Text("name"), r.Text("code"), r.DateOrNull("active_from"), r.DateOrNull("active_to"),
+                r.TextOrNull("notes")));
+    }
+
+    private static string RequireName(string? name) =>
+        string.IsNullOrWhiteSpace(name) ? throw new ArgumentException("Name is required.") : name.Trim();
+
+    /// <summary>Names and codes are unique per table, ignoring case (the columns are COLLATE NOCASE).</summary>
+    private static void RequireUnique(DbSession s, string table, int? id, string name, string code)
+    {
+        var other = s.Query($"SELECT name, code FROM {table} WHERE (name = $name OR code = $code) AND id IS NOT $id",
+            r => (Name: r.Text("name"), Code: r.Text("code")), ("$name", name), ("$code", code), ("$id", id)).FirstOrDefault();
+        if (other.Name is null) return;
+        throw new DuplicateValueException(string.Equals(other.Name, name, StringComparison.OrdinalIgnoreCase)
+            ? $"Another {table} is already named \"{other.Name}\"."
+            : $"Another {table} already uses the code \"{other.Code}\" ({other.Name}).");
     }
 
     // ---- FTE periods ----

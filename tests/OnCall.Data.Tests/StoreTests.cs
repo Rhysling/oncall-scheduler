@@ -20,8 +20,8 @@ public class ReferenceStoreTests
     public void Providers_can_be_added_updated_and_deleted()
     {
         using var t = new TestDb();
-        var id = t.Reference.AddProvider("Alpha", "notes");
-        t.Reference.UpdateProvider(new ProviderRow(id, "Alpha Smith", null));
+        var id = t.Reference.AddProvider("Alpha", "ALP", "notes");
+        t.Reference.UpdateProvider(new ProviderRow(id, "Alpha Smith", "ASM", null));
         Assert.Equal("Alpha Smith", Assert.Single(t.Reference.Providers()).Name);
         t.Reference.DeleteProvider(id);
         Assert.Empty(t.Reference.Providers());
@@ -29,18 +29,52 @@ public class ReferenceStoreTests
     }
 
     [Fact]
-    public void Provider_names_are_unique_ignoring_case()
+    public void Provider_names_and_codes_are_unique_ignoring_case()
     {
         using var t = new TestDb();
-        t.Reference.AddProvider("Alpha");
-        Assert.Throws<SqliteException>(() => t.Reference.AddProvider("ALPHA"));
+        var alpha = t.Reference.AddProvider("Alpha", "ALP");
+        var bravo = t.Reference.AddProvider("Bravo", "BRA");
+        Assert.Contains("named", Assert.Throws<DuplicateValueException>(() => t.Reference.AddProvider("ALPHA", "AX")).Message);
+        Assert.Contains("\"ALP\" (Alpha)", Assert.Throws<DuplicateValueException>(() => t.Reference.AddProvider("Charlie", "alp")).Message);
+        Assert.Throws<DuplicateValueException>(() => t.Reference.UpdateProvider(new ProviderRow(bravo, "Bravo", "Alp", null)));
+        t.Reference.UpdateProvider(new ProviderRow(alpha, "Alpha", "alp", null)); // its own code: fine, and upper-cased
+        Assert.Equal("ALP", t.Reference.Providers().Single(p => p.Id == alpha).Code);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(" ")]
+    [InlineData("A")]
+    [InlineData("ABCDEF")]
+    public void Codes_must_be_2_to_5_characters(string code)
+    {
+        using var t = new TestDb();
+        Assert.Throws<ArgumentException>(() => t.Reference.AddProvider("Alpha", code));
+        Assert.Throws<ArgumentException>(() => t.Reference.AddFacility("North", code));
+    }
+
+    [Fact]
+    public void Codes_are_trimmed_and_upper_cased_and_the_database_enforces_the_rules_too()
+    {
+        using var t = new TestDb();
+        var id = t.Reference.AddFacility("North", "  no  ");
+        Assert.Equal("NO", t.Reference.Facilities().Single(f => f.Id == id).Code);
+
+        // Straight SQL, bypassing the store: the triggers and unique index still refuse bad codes.
+        using var s = t.Db.Open();
+        Assert.Throws<SqliteException>(() => s.Execute("INSERT INTO facility (name, code) VALUES ('South', 'S')"));
+        Assert.Throws<SqliteException>(() => s.Execute("INSERT INTO facility (name) VALUES ('South')"));
+        Assert.Throws<SqliteException>(() => s.Execute("INSERT INTO facility (name, code) VALUES ('South', 'NO')"));
+        Assert.Throws<SqliteException>(() => s.Execute("INSERT INTO facility (name, code) VALUES ('South', 'so')")); // lower case
+        Assert.Throws<SqliteException>(() => s.Execute("UPDATE facility SET code = 'No'"));
+        Assert.Throws<SqliteException>(() => s.Execute("UPDATE facility SET code = 'TOOLONG'"));
     }
 
     [Fact]
     public void Fte_periods_are_replaced_and_overlaps_rejected()
     {
         using var t = new TestDb();
-        var id = t.Reference.AddProvider("Alpha");
+        var id = t.Reference.AddProvider("Alpha", "ALP");
         t.Reference.SetFtePeriods(id, [new FtePeriod(id, new(2026, 1, 1), new(2026, 6, 30), 100), new FtePeriod(id, new(2026, 7, 1), null, 50)]);
         Assert.Equal(2, t.Reference.FtePeriods(id).Count);
         Assert.Throws<ArgumentException>(() =>
@@ -61,7 +95,7 @@ public class ReferenceStoreTests
     public void Facility_active_range_and_closures_are_stored()
     {
         using var t = new TestDb();
-        var f = t.Reference.AddFacility("North", new(2027, 1, 1), null);
+        var f = t.Reference.AddFacility("North", "NOR", new(2027, 1, 1), null);
         t.Reference.SetClosure(f, new(2027, 2, 3), "renovation");
         var row = Assert.Single(t.Reference.Facilities());
         Assert.False(row.IsActiveOn(new(2026, 12, 31)));
@@ -75,8 +109,8 @@ public class PreferenceStoreTests
     public void Preferences_upsert_and_clear()
     {
         using var t = new TestDb();
-        var p = t.Reference.AddProvider("Alpha");
-        var f = t.Reference.AddFacility("North");
+        var p = t.Reference.AddProvider("Alpha", "ALP");
+        var f = t.Reference.AddFacility("North", "NOR");
         var d = new DateOnly(2027, 2, 3);
 
         t.Preferences.SetDatePreference(p, d, DatePreference.Avoid);
@@ -97,8 +131,8 @@ public class RuleStoreTests
     public void Every_rule_type_round_trips()
     {
         using var t = new TestDb();
-        var a = t.Reference.AddProvider("Alpha");
-        var b = t.Reference.AddProvider("Bravo");
+        var a = t.Reference.AddProvider("Alpha", "ALP");
+        var b = t.Reference.AddProvider("Bravo", "BRA");
         AdHocRule[] rules =
         [
             new DayOfWeekRule(a, new HashSet<DayOfWeek> { DayOfWeek.Monday, DayOfWeek.Friday }, DatePreference.Forbidden)
@@ -127,7 +161,7 @@ public class RuleStoreTests
     public void Rules_can_be_updated_and_deleted()
     {
         using var t = new TestDb();
-        var a = t.Reference.AddProvider("Alpha");
+        var a = t.Reference.AddProvider("Alpha", "ALP");
         var id = t.Rules.Add(new ConsecutiveDaysRule(null, 3, RuleStrength.Mild) { Id = 0 });
         t.Rules.Update(new MonthlyLimitRule(a, 2, null, RuleStrength.Hard) { Id = id });
         Assert.IsType<MonthlyLimitRule>(Assert.Single(t.Rules.All()));
@@ -169,7 +203,7 @@ public class ScheduleStoreTests
     private static (TestDb T, int A, int B, int C, int F) Seed()
     {
         var t = new TestDb();
-        return (t, t.Reference.AddProvider("Alpha"), t.Reference.AddProvider("Bravo"), t.Reference.AddProvider("Charlie"), t.Reference.AddFacility("North"));
+        return (t, t.Reference.AddProvider("Alpha", "ALP"), t.Reference.AddProvider("Bravo", "BRA"), t.Reference.AddProvider("Charlie", "CHA"), t.Reference.AddFacility("North", "NOR"));
     }
 
     [Fact]
@@ -263,9 +297,9 @@ public class CoverageStoreTests
     public void Actual_coverage_overrides_the_published_schedule()
     {
         using var t = new TestDb();
-        var a = t.Reference.AddProvider("Alpha");
-        var b = t.Reference.AddProvider("Bravo");
-        var f = t.Reference.AddFacility("North");
+        var a = t.Reference.AddProvider("Alpha", "ALP");
+        var b = t.Reference.AddProvider("Bravo", "BRA");
+        var f = t.Reference.AddFacility("North", "NOR");
         var d1 = new DateOnly(2027, 1, 10);
         var d2 = d1.AddDays(1);
 
@@ -280,8 +314,8 @@ public class CoverageStoreTests
     public void Import_loads_history_in_bulk()
     {
         using var t = new TestDb();
-        var a = t.Reference.AddProvider("Alpha");
-        var f = t.Reference.AddFacility("North");
+        var a = t.Reference.AddProvider("Alpha", "ALP");
+        var f = t.Reference.AddFacility("North", "NOR");
         var rows = Enumerable.Range(0, 365).Select(i => new Assignment(f, new DateOnly(2026, 1, 1).AddDays(i), a)).ToList();
         Assert.Equal(365, t.Coverage.Import(rows));
         Assert.Equal(365, t.Coverage.CoverageOfRecord(new(2026, 1, 1), new(2026, 12, 31)).Count);
