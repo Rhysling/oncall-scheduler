@@ -1,0 +1,110 @@
+# OnCall Scheduler — Architecture & Decisions
+
+Status: draft, 2026-12-04. Sources: [preliminary-plan.md](preliminary-plan.md), [preliminary-plan-answers.md](preliminary-plan-answers.md).
+
+## 1. Requirements as understood
+
+- **Unit of coverage:** one calendar day, at one facility, by one provider. Every facility needs exactly one provider on each day it requires coverage. A facility can be marked as not needing coverage on particular dates. A provider covers at most one facility per day.
+- **Provider active dates:** a provider can join or leave partway through a month. They can only be assigned within their active dates, and their balancing share is reduced in proportion to the time they are active.
+- **Backup provider:** optional for each facility and day, entered by hand by the administrator. The solver never assigns it.
+- **Scheduling period:** one calendar month per run. Rules that look across months (weekends, balancing) read earlier months as fixed history.
+- **Weekend:** Friday, Saturday and Sunday.
+- **Holiday:** an observed date, always Monday–Friday. If a holiday falls on a weekend, the administrator enters the observed weekday (e.g. Sun Dec 25 → Mon Dec 26). A holiday observed on a Friday counts as both a holiday and a weekend day.
+- **Part-time providers:** each provider has an FTE percentage, which can change on set effective dates. Balancing targets scale with FTE.
+- **Balancing windows:**
+  - Total days: a soft target within the month, and balanced (weighted much more heavily) over a rolling 3-month window.
+  - Weekend days: balanced over a rolling 3-month window.
+  - Holidays: balanced over a rolling 12 months.
+  - Backup coverage does not count toward any balancing.
+- **Users:** only the administrator for now. Provider self-service may come later, so record who entered each preference.
+- **Workflow:** generate → review score and explanation → edit by hand → re-score → publish. Every change after publishing is audited. Recorded actual coverage feeds future balancing.
+
+## 2. Preference scales
+
+The two scales share a hard bottom. Only the date scale has a hard top.
+
+| Date preference (provider × date) | Meaning | Solver treatment |
+|---|---|---|
+| `Forbidden` | Cannot work this date | Hard: no assignment |
+| −2 … +2 | Avoid strongly … prefer strongly (0 = neutral, the default) | Soft: weighted term in the objective |
+| `Must` | Must work this date (at any eligible facility) | Hard: exactly one assignment that day |
+
+| Facility preference (provider × facility) | Meaning | Solver treatment |
+|---|---|---|
+| `Cannot` (0) | Never assign here | Hard: no assignment |
+| 1 … 5 | Low … high preference (default 3) | Soft: weighted term; never forces |
+
+If only one facility is eligible for a provider, that provider is effectively "forced" there. This needs no special rule: it follows from the hard constraints. The exact soft ranges and their objective weights can be tuned later. They are stored as integers so the solver gets integer coefficients.
+
+## 3. Solution structure
+
+```
+oncall-scheduler/
+├─ docs/
+├─ web/                      SvelteKit + TypeScript, adapter-static (SPA build)
+├─ src/
+│  ├─ OnCall.Api/            ASP.NET Core minimal API; serves web/build as static files
+│  ├─ OnCall.Domain/         Entities, rule definitions, Evaluator (no external dependencies)
+│  ├─ OnCall.Solver/         Builds the CP-SAT model from Domain inputs (only project referencing OR-Tools)
+│  └─ OnCall.Data/           Microsoft.Data.Sqlite, raw SQL, numbered .sql migration scripts
+├─ tests/                    xUnit, one project per src project
+├─ Dockerfile                node build → dotnet publish → one Debian-based runtime image
+└─ fly.toml
+```
+
+## 4. Key decisions
+
+1. **One process, one container, one Fly machine.** SvelteKit is built as static files and served by the .NET app.
+2. **The Evaluator is the single source of truth for scoring.** `OnCall.Domain.Evaluator` scores any complete or partial schedule and returns a cost per rule and per instance (e.g. "Dr. A: back-to-back weekends Mar 6–8 / Mar 13–15, cost 40"). Generated and hand-edited schedules are scored the same way. A test checks that the solver's objective value equals the Evaluator's score for the solver's own output.
+3. **Solver: Google OR-Tools CP-SAT** through the `Google.OrTools` NuGet package. Each run has a time limit and reports whether its result is optimal or only feasible. When the hard constraints cannot all be met, report which ones conflict using CP-SAT assumptions.
+4. **Pinned assignments.** The administrator can pin cells of a draft and re-solve the rest. To the solver, a pin is just another hard constraint.
+5. **History is input.** A run for month M loads earlier months as fixed facts. It uses actual coverage where recorded and the published schedule otherwise. The rolling weekend window, the back-to-back weekend check and holiday balancing use this history, and so do weekends that span two months.
+6. **Ad hoc rules are a fixed set of rule types**, each stored with JSON parameters. Each type has one Evaluator function and one solver encoding. New types are added in code. A first set of types:
+   - `DayOfWeekPreference(provider, dayOfWeek, weight)`
+   - `PairingAdjustment(providerA, providerB, weight)`: if A is assigned on date D, shift B's preference for D by the weight (e.g. keep partners off the same day)
+7. **Schedule lifecycle records:** a `SolverRun` stores a snapshot of its inputs plus its settings, so it can be reproduced. A `Schedule` is Draft or Published. `AssignmentChange` is an audit table that only gets new rows. `ActualCoverage` is kept separate from the published schedule.
+8. **Dates** are stored as ISO `TEXT` and read as `DateOnly`. There are no time zones anywhere.
+9. **Deployment:** Fly.io, with a volume for SQLite. Backups go through Litestream (or a scheduled snapshot) to Tigris or S3. The app runs behind cookie login for a single admin account.
+10. **API contract:** ASP.NET publishes OpenAPI, and the TypeScript client for `web/` is generated from it.
+
+## 5. Solver model sketch
+
+Variables: `x[p,f,d] ∈ {0,1}`, true when provider p covers facility f on day d.
+
+Hard constraints:
+- ∀ f, d where f requires coverage on d: Σₚ x[p,f,d] = 1 (each facility covered by exactly one provider); no variables exist for days that don't require coverage
+- p is outside their active dates on d → no variables for p on d
+- ∀ p, d: Σ_f x[p,f,d] ≤ 1 (one facility per provider per day)
+- date `Forbidden` → Σ_f x[p,f,d] = 0; date `Must` → Σ_f x[p,f,d] = 1
+- facility `Cannot` → x[p,f,·] = 0
+- pinned cells → x fixed
+
+Soft terms (weighted and summed into one objective to minimize):
+- date preference and facility preference
+- weekend block: penalty for each weekend where p works some, but not all, of Fri–Sun at a single facility
+- back-to-back weekends: penalty when p works any day of weekend w and of weekend w+1 (w−1 comes from history)
+- total-day balancing: deviation from the FTE-scaled share within the month (light weight) and over the rolling 3-month window (heavy weight)
+- weekend balancing: deviation of each provider's weekend days from their FTE-scaled share over the rolling 3-month window
+- holiday balancing: deviation from the FTE-scaled share over the rolling 12 months
+- ad hoc rule terms
+
+FTE-scaled share in integer form: give each provider a weight `w_p = Σ over active days in the window of FTE_p(day)`, with FTE stored as an integer percentage. The target is `count_p · Σw ≈ total · w_p`. This one formula covers part-time providers, FTE changes, and providers who join or leave partway through. The penalty combines the largest deviation and the total deviation.
+
+## 6. Resolved questions (2026-12-04)
+
+1. **Holidays observed on Friday.** Friday is a weekend day here. If a holiday is observed on a Friday (e.g. Sat Jul 4 → Fri Jul 3), does it count as a holiday, a weekend day, or both?
+- Holidays observed on a Friday would count as both a weekend day and a holiday.
+
+2. **Balancing total days.** The plan balances holidays and weekends. Should each provider's total number of days in the month also be balanced, FTE-scaled? (Assumed **yes**.)
+- Total days within the month should be soft balanced, not a strict requirement.
+- Total days should be fully balanced over the same rolling 3 month window as the weekends rule.
+
+3. **Holiday horizon.** Over what period are holidays balanced: calendar year, rolling 12 months, or something else?
+- Rolling 12 months.
+
+4. **Facility and provider active dates.** Can a facility be open only some days, or a provider join or leave mid-month? (Assumed **yes**: both get active date ranges, and FTE gets effective dates.)
+- A facility may not require coverage on certain dates.
+- A provider may join or leave mid-month.
+
+5. **Backups in balancing.** Does backup coverage count toward any balancing? (Assumed **no**. Backups are only checked for conflicts, such as a backup who is the same day's primary elsewhere or is `Forbidden` that date.)
+- Correct.
