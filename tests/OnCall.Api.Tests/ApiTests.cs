@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text;
@@ -24,7 +25,7 @@ public class AuthTests
         Assert.Equal("admin", (await (await client.GetAsync("/api/auth/me")).Read<CurrentUser>()).Username);
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/providers")).StatusCode);
 
-        await client.PostAsync("/api/auth/logout", null);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsync("/api/auth/logout", null)).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/providers")).StatusCode);
     }
 
@@ -247,5 +248,30 @@ public class ScheduleWorkflowTests
         Assert.Equal(3, conflict.Items.Count);
         Assert.All(conflict.Items, i => Assert.Equal(ConflictKind.Must, i.Kind));
         Assert.Empty(await (await client.GetAsync("/api/schedules?year=2027&month=2")).Read<List<ScheduleRow>>());
+    }
+}
+
+/// <summary>The UI's TypeScript client is generated from this document, so it must list every endpoint, typed strictly.</summary>
+public class OpenApiTests
+{
+    [Fact]
+    public async Task Document_lists_every_endpoint_with_plain_number_types()
+    {
+        using var factory = new ApiFactory();
+        var client = await factory.LoggedInClient();
+        var json = await (await client.GetAsync("/openapi/v1.json")).Content.ReadAsStringAsync();
+        using var doc = System.Text.Json.JsonDocument.Parse(json);
+        var paths = doc.RootElement.GetProperty("paths").EnumerateObject().Select(p => p.Name).ToHashSet();
+
+        var endpoints = factory.Services.GetRequiredService<Microsoft.AspNetCore.Routing.EndpointDataSource>().Endpoints
+            .OfType<Microsoft.AspNetCore.Routing.RouteEndpoint>()
+            .Select(e => "/" + e.RoutePattern.RawText!.TrimStart('/'))
+            .Where(p => p.StartsWith("/api/") && !p.Contains("{**"))
+            .Select(p => System.Text.RegularExpressions.Regex.Replace(p, @"\{(\w+)(:\w+)?\}", "{$1}").TrimEnd('/'))
+            .ToHashSet();
+        Assert.Empty(endpoints.Except(paths));
+
+        // Numbers sent as strings are refused, so the schema says "integer", not "integer | string".
+        Assert.DoesNotContain("\"pattern\"", json);
     }
 }

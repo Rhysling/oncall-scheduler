@@ -1,0 +1,252 @@
+<script lang="ts">
+	import { invalidate } from '$app/navigation';
+	import { api, call, messageOf, type FtePeriod, type Provider } from '#lib/api/client.ts';
+	import { shortDate, toIso } from '#lib/dates.ts';
+	import type { PageProps } from './$types';
+
+	let { data }: PageProps = $props();
+
+	const now = new Date();
+	const today = toIso(now.getFullYear(), now.getMonth() + 1, now.getDate());
+
+	let error = $state('');
+	let busy = $state(false);
+	let newName = $state('');
+	let newNotes = $state('');
+	let newFrom = $state(today);
+	let newFte = $state(100);
+
+	/** The provider being edited, with working copies of its fields. */
+	let editing = $state<{ id: number; name: string; notes: string; periods: FtePeriod[] } | null>(
+		null
+	);
+
+	function currentFte(id: number): string {
+		const p = (data.fte.get(id) ?? []).find((x) => x.from <= today && (!x.to || x.to >= today));
+		return p ? `${p.ftePercent}%` : 'not active';
+	}
+
+	function periodText(p: FtePeriod): string {
+		return `${p.ftePercent}% from ${shortDate(p.from)}${p.to ? ` to ${shortDate(p.to)}` : ''}`;
+	}
+
+	async function run(action: () => Promise<void>) {
+		busy = true;
+		error = '';
+		try {
+			await action();
+			await invalidate('app:providers');
+		} catch (e) {
+			error = messageOf(e);
+		} finally {
+			busy = false;
+		}
+	}
+
+	function add(event: SubmitEvent) {
+		event.preventDefault();
+		run(async () => {
+			const created = await call(
+				api.POST('/api/providers', {
+					body: { name: newName.trim(), notes: newNotes.trim() || null }
+				})
+			);
+			await call(
+				api.PUT('/api/providers/{id}/fte-periods', {
+					params: { path: { id: created.id } },
+					body: [{ from: newFrom, to: null, ftePercent: Number(newFte) }]
+				})
+			);
+			newName = '';
+			newNotes = '';
+		});
+	}
+
+	function edit(p: Provider) {
+		editing = {
+			id: p.id,
+			name: p.name,
+			notes: p.notes ?? '',
+			periods: (data.fte.get(p.id) ?? []).map((x) => ({ ...x }))
+		};
+	}
+
+	function save(event: SubmitEvent) {
+		event.preventDefault();
+		const e = editing;
+		if (!e) return;
+		run(async () => {
+			await call(
+				api.PUT('/api/providers/{id}', {
+					params: { path: { id: e.id } },
+					body: { name: e.name.trim(), notes: e.notes.trim() || null }
+				})
+			);
+			await call(
+				api.PUT('/api/providers/{id}/fte-periods', {
+					params: { path: { id: e.id } },
+					body: e.periods.map((p) => ({
+						from: p.from,
+						to: p.to || null,
+						ftePercent: Number(p.ftePercent)
+					}))
+				})
+			);
+			editing = null;
+		});
+	}
+
+	function remove(p: Provider) {
+		if (
+			!confirm(
+				`Delete ${p.name}? This is refused if they appear in any schedule or history; end their FTE period instead.`
+			)
+		)
+			return;
+		run(() => call(api.DELETE('/api/providers/{id}', { params: { path: { id: p.id } } })));
+	}
+</script>
+
+<svelte:head>
+	<title>Providers · OnCall Scheduler</title>
+</svelte:head>
+
+<h1>Providers</h1>
+
+<p class="muted">
+	A provider is scheduled only on days covered by an FTE period. Part-time providers get a
+	proportionally smaller share of days, weekends and holidays. To record someone leaving, give their
+	last period an end date.
+</p>
+
+{#if error}<p class="error" role="alert">{error}</p>{/if}
+
+<table>
+	<thead>
+		<tr><th>Name</th><th>FTE today</th><th>FTE periods</th><th>Notes</th><th></th></tr>
+	</thead>
+	<tbody>
+		{#each data.providers as p (p.id)}
+			{#if editing?.id === p.id}
+				<tr class="editing">
+					<td colspan="5">
+						<form class="edit" onsubmit={save}>
+							<div class="row">
+								<label class="field">Name <input bind:value={editing.name} required /></label>
+								<label class="field grow">Notes <input bind:value={editing.notes} /></label>
+							</div>
+							<fieldset>
+								<legend>FTE periods</legend>
+								{#each editing.periods as period, i (i)}
+									<div class="row">
+										<label class="field">
+											From <input type="date" bind:value={period.from} required />
+										</label>
+										<label class="field">
+											To (optional) <input type="date" bind:value={period.to} />
+										</label>
+										<label class="field">
+											FTE %
+											<input
+												type="number"
+												min="0"
+												max="100"
+												bind:value={period.ftePercent}
+												required
+												style="width: 6rem"
+											/>
+										</label>
+										<button
+											type="button"
+											class="danger"
+											onclick={() => editing?.periods.splice(i, 1)}
+										>
+											Remove
+										</button>
+									</div>
+								{/each}
+								<button
+									type="button"
+									onclick={() => editing?.periods.push({ from: today, to: null, ftePercent: 100 })}
+								>
+									Add period
+								</button>
+							</fieldset>
+							<div class="row">
+								<button class="primary" type="submit" disabled={busy}>Save</button>
+								<button type="button" onclick={() => (editing = null)}>Cancel</button>
+							</div>
+						</form>
+					</td>
+				</tr>
+			{:else}
+				<tr>
+					<td>{p.name}</td>
+					<td>{currentFte(p.id)}</td>
+					<td class="small">
+						{#each data.fte.get(p.id) ?? [] as period, i (i)}<div>
+								{periodText(period)}
+							</div>{:else}<span class="muted">none</span>{/each}
+					</td>
+					<td class="small">{p.notes ?? ''}</td>
+					<td class="row">
+						<button onclick={() => edit(p)} disabled={busy || editing !== null}>Edit</button>
+						<button class="danger" onclick={() => remove(p)} disabled={busy}>Delete</button>
+					</td>
+				</tr>
+			{/if}
+		{:else}
+			<tr><td colspan="5" class="muted">No providers yet.</td></tr>
+		{/each}
+	</tbody>
+</table>
+
+<h2>Add a provider</h2>
+<form class="row card add" onsubmit={add}>
+	<label class="field">Name <input bind:value={newName} required /></label>
+	<label class="field">Works from <input type="date" bind:value={newFrom} required /></label>
+	<label class="field">
+		FTE % <input type="number" min="0" max="100" bind:value={newFte} required style="width: 6rem" />
+	</label>
+	<label class="field grow">Notes <input bind:value={newNotes} /></label>
+	<button class="primary" type="submit" disabled={busy}>Add</button>
+</form>
+<p class="muted small">
+	For providers in the imported history, set "Works from" no later than the history start, so their
+	share of past days is counted correctly.
+</p>
+
+<style>
+	.edit {
+		display: flex;
+		flex-direction: column;
+		gap: 0.75rem;
+	}
+
+	fieldset {
+		border: 1px solid var(--border);
+		border-radius: var(--radius);
+		display: flex;
+		flex-direction: column;
+		gap: 0.5rem;
+		align-items: flex-start;
+	}
+
+	fieldset .row {
+		align-items: flex-end;
+	}
+
+	tr.editing td {
+		background: var(--accent-soft);
+	}
+
+	.grow {
+		flex: 1;
+		min-width: 16rem;
+	}
+
+	.add {
+		align-items: flex-end;
+		max-width: 800px;
+	}
+</style>

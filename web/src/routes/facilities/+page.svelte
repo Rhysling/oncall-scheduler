@@ -1,0 +1,237 @@
+<script lang="ts">
+	import { invalidate } from '$app/navigation';
+	import { api, call, messageOf, type Closure, type Facility } from '#lib/api/client.ts';
+	import { dayLabel, shortDate } from '#lib/dates.ts';
+	import type { PageProps } from './$types';
+
+	let { data }: PageProps = $props();
+
+	type Draft = { name: string; activeFrom: string; activeTo: string; notes: string };
+	const blank = (): Draft => ({ name: '', activeFrom: '', activeTo: '', notes: '' });
+
+	let error = $state('');
+	let busy = $state(false);
+	let adding = $state<Draft>(blank());
+	let editing = $state<({ id: number } & Draft) | null>(null);
+	let closure = $state({ facilityId: 0, date: '', reason: '' });
+
+	const facilityName = $derived(new Map(data.facilities.map((f) => [f.id, f.name])));
+
+	const toBody = (d: Draft) => ({
+		name: d.name.trim(),
+		activeFrom: d.activeFrom || null,
+		activeTo: d.activeTo || null,
+		notes: d.notes.trim() || null
+	});
+
+	function activeText(f: Facility): string {
+		if (f.activeFrom && f.activeTo) return `${shortDate(f.activeFrom)} – ${shortDate(f.activeTo)}`;
+		if (f.activeFrom) return `from ${shortDate(f.activeFrom)}`;
+		if (f.activeTo) return `until ${shortDate(f.activeTo)}`;
+		return 'always';
+	}
+
+	async function run(action: () => Promise<unknown>) {
+		busy = true;
+		error = '';
+		try {
+			await action();
+			await invalidate('app:facilities');
+		} catch (e) {
+			error = messageOf(e);
+		} finally {
+			busy = false;
+		}
+	}
+
+	function add(event: SubmitEvent) {
+		event.preventDefault();
+		run(async () => {
+			await call(api.POST('/api/facilities', { body: toBody(adding) }));
+			adding = blank();
+		});
+	}
+
+	function edit(f: Facility) {
+		editing = {
+			id: f.id,
+			name: f.name,
+			activeFrom: f.activeFrom ?? '',
+			activeTo: f.activeTo ?? '',
+			notes: f.notes ?? ''
+		};
+	}
+
+	function save(event: SubmitEvent) {
+		event.preventDefault();
+		const e = editing;
+		if (!e) return;
+		run(async () => {
+			await call(
+				api.PUT('/api/facilities/{id}', { params: { path: { id: e.id } }, body: toBody(e) })
+			);
+			editing = null;
+		});
+	}
+
+	function remove(f: Facility) {
+		if (
+			!confirm(
+				`Delete ${f.name}? This is refused if it appears in any schedule or history; set an end date instead.`
+			)
+		)
+			return;
+		run(() => call(api.DELETE('/api/facilities/{id}', { params: { path: { id: f.id } } })));
+	}
+
+	function addClosure(event: SubmitEvent) {
+		event.preventDefault();
+		const c = { ...closure };
+		run(async () => {
+			await call(
+				api.PUT('/api/facilities/{id}/closures/{date}', {
+					params: { path: { id: c.facilityId, date: c.date } },
+					body: { reason: c.reason.trim() || null }
+				})
+			);
+			closure = { ...closure, date: '', reason: '' };
+		});
+	}
+
+	function removeClosure(c: Closure) {
+		run(() =>
+			call(
+				api.DELETE('/api/facilities/{id}/closures/{date}', {
+					params: { path: { id: c.facilityId, date: c.date } }
+				})
+			)
+		);
+	}
+
+	$effect(() => {
+		if (!closure.facilityId && data.facilities.length > 0)
+			closure.facilityId = data.facilities[0].id;
+	});
+</script>
+
+<svelte:head>
+	<title>Facilities · OnCall Scheduler</title>
+</svelte:head>
+
+<h1>Facilities</h1>
+<p class="muted">Each facility needs one on-call provider every day it is open.</p>
+
+{#if error}<p class="error" role="alert">{error}</p>{/if}
+
+<table>
+	<thead>
+		<tr><th>Name</th><th>Open</th><th>Notes</th><th></th></tr>
+	</thead>
+	<tbody>
+		{#each data.facilities as f (f.id)}
+			{#if editing?.id === f.id}
+				<tr class="editing">
+					<td colspan="4">
+						<form class="row form" onsubmit={save}>
+							<label class="field">Name <input bind:value={editing.name} required /></label>
+							<label class="field">
+								Opens <input type="date" bind:value={editing.activeFrom} />
+							</label>
+							<label class="field">
+								Closes <input type="date" bind:value={editing.activeTo} />
+							</label>
+							<label class="field grow">Notes <input bind:value={editing.notes} /></label>
+							<button class="primary" type="submit" disabled={busy}>Save</button>
+							<button type="button" onclick={() => (editing = null)}>Cancel</button>
+						</form>
+					</td>
+				</tr>
+			{:else}
+				<tr>
+					<td>{f.name}</td>
+					<td>{activeText(f)}</td>
+					<td class="small">{f.notes ?? ''}</td>
+					<td class="row">
+						<button onclick={() => edit(f)} disabled={busy || editing !== null}>Edit</button>
+						<button class="danger" onclick={() => remove(f)} disabled={busy}>Delete</button>
+					</td>
+				</tr>
+			{/if}
+		{:else}
+			<tr><td colspan="4" class="muted">No facilities yet.</td></tr>
+		{/each}
+	</tbody>
+</table>
+
+<h2>Add a facility</h2>
+<form class="row card form" onsubmit={add}>
+	<label class="field">Name <input bind:value={adding.name} required /></label>
+	<label class="field">Opens (optional) <input type="date" bind:value={adding.activeFrom} /></label>
+	<label class="field">Closes (optional) <input type="date" bind:value={adding.activeTo} /></label>
+	<label class="field grow">Notes <input bind:value={adding.notes} /></label>
+	<button class="primary" type="submit" disabled={busy}>Add</button>
+</form>
+
+<h2>Days without coverage</h2>
+<p class="muted">
+	Dates when a facility needs no on-call provider. Shown: {shortDate(data.range.from)} to {shortDate(
+		data.range.to
+	)}.
+</p>
+
+{#if data.facilities.length > 0}
+	<form class="row card form" onsubmit={addClosure}>
+		<label class="field">
+			Facility
+			<select bind:value={closure.facilityId}>
+				{#each data.facilities as f (f.id)}<option value={f.id}>{f.name}</option>{/each}
+			</select>
+		</label>
+		<label class="field">Date <input type="date" bind:value={closure.date} required /></label>
+		<label class="field grow">Reason <input bind:value={closure.reason} /></label>
+		<button class="primary" type="submit" disabled={busy}>Add</button>
+	</form>
+{/if}
+
+{#if data.closures.length > 0}
+	<table class="closures">
+		<thead>
+			<tr><th>Date</th><th>Facility</th><th>Reason</th><th></th></tr>
+		</thead>
+		<tbody>
+			{#each data.closures as c (`${c.facilityId}|${c.date}`)}
+				<tr>
+					<td>{dayLabel(c.date)}, {shortDate(c.date)}</td>
+					<td>{facilityName.get(c.facilityId)}</td>
+					<td>{c.reason ?? ''}</td>
+					<td>
+						<button class="danger" onclick={() => removeClosure(c)} disabled={busy}>Remove</button>
+					</td>
+				</tr>
+			{/each}
+		</tbody>
+	</table>
+{/if}
+
+<style>
+	.form {
+		align-items: flex-end;
+	}
+
+	.card.form {
+		max-width: 900px;
+	}
+
+	.grow {
+		flex: 1;
+		min-width: 14rem;
+	}
+
+	tr.editing td {
+		background: var(--accent-soft);
+	}
+
+	.closures {
+		margin-top: 1rem;
+	}
+</style>

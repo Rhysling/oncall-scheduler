@@ -1,0 +1,630 @@
+<script lang="ts">
+	import { goto, invalidate } from '$app/navigation';
+	import { api, call, messageOf, type ScheduleDetail, type SolveOutcome } from '#lib/api/client.ts';
+	import SolveOutcomeView from '#lib/components/SolveOutcomeView.svelte';
+	import { ruleLabel, showsOnCell } from '#lib/rules.ts';
+	import {
+		dayLabel,
+		formatYearMonth,
+		isWeekend,
+		monthDays,
+		monthName,
+		shortDate
+	} from '#lib/dates.ts';
+	import type { PageProps } from './$types';
+
+	let { data }: PageProps = $props();
+
+	// The schedule as last returned by the API; every edit replaces it with the re-scored version.
+	let detail: ScheduleDetail = $derived(data.detail);
+	const schedule = $derived(detail.schedule);
+	const ym = $derived({ year: schedule.year, month: schedule.month });
+	const isPublished = $derived(schedule.status === 'Published');
+
+	let error = $state('');
+	let busy = $state(false);
+	let showBackups = $state(false);
+	let reason = $state('');
+	let gridVersion = $state(0); // bumped to redraw the grid's selects after a failed edit
+	let resolving = $state(false);
+	let elapsed = $state(0);
+	let outcome = $state<SolveOutcome | null>(null);
+	let renaming = $state(false);
+	let newName = $state('');
+
+	const days = $derived(monthDays(ym.year, ym.month));
+	const providerName = $derived(new Map(data.providers.map((p) => [p.id, p.name])));
+	const holidays = $derived(new Map(data.holidays.map((h) => [h.date, h.name])));
+	const closures = $derived(
+		new Map(data.closures.map((c) => [`${c.facilityId}|${c.date}`, c.reason]))
+	);
+	const slots = $derived(new Map(detail.slots.map((s) => [`${s.facilityId}|${s.date}`, s])));
+
+	/** Facilities open at any point this month, in name order. */
+	const facilities = $derived(
+		data.facilities
+			.filter(
+				(f) =>
+					(!f.activeFrom || f.activeFrom <= days[days.length - 1]) &&
+					(!f.activeTo || f.activeTo >= days[0])
+			)
+			.sort((a, b) => a.name.localeCompare(b.name))
+	);
+
+	/** Why a facility needs no coverage on a day, or null when it does. */
+	function closedReason(facilityId: number, date: string): string | null {
+		const f = data.facilities.find((x) => x.id === facilityId);
+		if (f && ((f.activeFrom && date < f.activeFrom) || (f.activeTo && date > f.activeTo)))
+			return 'Not open';
+		const key = `${facilityId}|${date}`;
+		return closures.has(key) ? (closures.get(key) ?? 'Closed') : null;
+	}
+
+	/** Where each provider works each day, to label the choices in a cell. */
+	const workingAt = $derived.by(() => {
+		const map = new Map<string, number>();
+		for (const s of detail.slots) map.set(`${s.providerId}|${s.date}`, s.facilityId);
+		return map;
+	});
+
+	/** Costs attached to a cell: the facility's own, plus date costs of whoever works it. */
+	const cellCosts = $derived.by(() => {
+		const map = new Map<string, { total: number; lines: string[] }>();
+		for (const c of detail.evaluation.costs) {
+			if (!c.date || !showsOnCell(c.rule)) continue;
+			const facilityId = c.facilityId ?? workingAt.get(`${c.providerId}|${c.date}`);
+			if (facilityId == null) continue;
+			const key = `${facilityId}|${c.date}`;
+			const entry = map.get(key) ?? { total: 0, lines: [] };
+			entry.total += c.cost;
+			entry.lines.push(`${c.description} (${c.cost})`);
+			map.set(key, entry);
+		}
+		return map;
+	});
+
+	const costByRule = $derived(
+		Object.entries(detail.evaluation.costByRule)
+			.filter(([, cost]) => cost !== 0)
+			.sort((a, b) => b[1] - a[1])
+	);
+
+	/** Days, weekend days and holidays per provider this month. */
+	const tally = $derived.by(() => {
+		const rows = new Map(
+			data.providers.map((p) => [p.id, { name: p.name, days: 0, weekend: 0, holidays: 0, cost: 0 }])
+		);
+		for (const s of detail.slots) {
+			const row = rows.get(s.providerId);
+			if (!row) continue;
+			row.days++;
+			if (isWeekend(s.date)) row.weekend++;
+			if (holidays.has(s.date)) row.holidays++;
+		}
+		for (const c of detail.evaluation.costs) {
+			const row = rows.get(c.providerId);
+			if (row) row.cost += c.cost;
+		}
+		return [...rows.values()]
+			.filter((r) => r.days > 0 || r.cost > 0)
+			.sort((a, b) => a.name.localeCompare(b.name));
+	});
+
+	async function run(action: () => Promise<void>) {
+		busy = true;
+		error = '';
+		try {
+			await action();
+		} catch (e) {
+			error = messageOf(e);
+			gridVersion++;
+		} finally {
+			busy = false;
+		}
+	}
+
+	const slotPath = (facilityId: number, date: string) => ({ id: schedule.id, facilityId, date });
+
+	function setProvider(facilityId: number, date: string, value: string) {
+		run(async () => {
+			detail = await call(
+				api.PUT('/api/schedules/{id}/slots/{facilityId}/{date}', {
+					params: { path: slotPath(facilityId, date) },
+					body: { providerId: value ? Number(value) : null, reason: reason || null }
+				})
+			);
+			if (isPublished) await invalidate('app:schedule'); // reload the audit trail
+		});
+	}
+
+	function setBackup(facilityId: number, date: string, value: string) {
+		run(async () => {
+			detail = await call(
+				api.PUT('/api/schedules/{id}/slots/{facilityId}/{date}/backup', {
+					params: { path: slotPath(facilityId, date) },
+					body: { backupProviderId: value ? Number(value) : null, reason: reason || null }
+				})
+			);
+			if (isPublished) await invalidate('app:schedule');
+		});
+	}
+
+	function togglePin(facilityId: number, date: string, pinned: boolean) {
+		run(async () => {
+			await call(
+				api.PUT('/api/schedules/{id}/slots/{facilityId}/{date}/pinned', {
+					params: { path: slotPath(facilityId, date) },
+					body: { pinned }
+				})
+			);
+			detail = {
+				...detail,
+				slots: detail.slots.map((s) =>
+					s.facilityId === facilityId && s.date === date ? { ...s, pinned } : s
+				)
+			};
+		});
+	}
+
+	async function resolve() {
+		resolving = true;
+		outcome = null;
+		elapsed = 0;
+		const timer = setInterval(() => elapsed++, 1000);
+		await run(async () => {
+			const result = await call(
+				api.POST('/api/schedules/{id}/resolve', {
+					params: { path: { id: schedule.id } },
+					body: { timeLimitSeconds: 30 }
+				})
+			);
+			if (result.scheduleId != null) await goto(`/schedules/${result.scheduleId}`);
+			else outcome = result;
+		});
+		clearInterval(timer);
+		resolving = false;
+	}
+
+	function publish() {
+		if (
+			!confirm(
+				`Publish this schedule for ${monthName(ym)}? A published schedule can be edited (with an audit trail) but not deleted or unpublished.`
+			)
+		)
+			return;
+		run(async () => {
+			detail = await call(
+				api.POST('/api/schedules/{id}/publish', { params: { path: { id: schedule.id } } })
+			);
+			await invalidate('app:schedule');
+		});
+	}
+
+	function copy() {
+		run(async () => {
+			const row = await call(
+				api.POST('/api/schedules/{id}/copy', {
+					params: { path: { id: schedule.id } },
+					body: { name: null }
+				})
+			);
+			await goto(`/schedules/${row.id}`);
+		});
+	}
+
+	function remove() {
+		if (!confirm('Delete this draft?')) return;
+		run(async () => {
+			await call(api.DELETE('/api/schedules/{id}', { params: { path: { id: schedule.id } } }));
+			await goto(`/schedules?month=${formatYearMonth(ym)}`);
+		});
+	}
+
+	function startRename() {
+		newName = schedule.name ?? '';
+		renaming = true;
+	}
+
+	function saveName(event: SubmitEvent) {
+		event.preventDefault();
+		run(async () => {
+			await call(
+				api.PUT('/api/schedules/{id}/name', {
+					params: { path: { id: schedule.id } },
+					body: { name: newName.trim() || null }
+				})
+			);
+			detail = { ...detail, schedule: { ...schedule, name: newName.trim() || null } };
+			renaming = false;
+		});
+	}
+
+	const auditField = (field: string) => (field === 'backup' ? 'Backup' : 'Provider');
+	const nameOf = (id: number | null | undefined) =>
+		id == null ? '—' : (providerName.get(id) ?? `#${id}`);
+</script>
+
+<svelte:head>
+	<title>{schedule.name ?? `Schedule #${schedule.id}`} · {monthName(ym)}</title>
+</svelte:head>
+
+<p class="small"><a href="/schedules?month={formatYearMonth(ym)}">‹ {monthName(ym)}</a></p>
+
+<div class="row title">
+	{#if renaming}
+		<form class="row" onsubmit={saveName}>
+			<label class="visually-hidden" for="name">Schedule name</label>
+			<input id="name" bind:value={newName} placeholder="Schedule #{schedule.id}" />
+			<button type="submit" disabled={busy}>Save</button>
+			<button type="button" onclick={() => (renaming = false)}>Cancel</button>
+		</form>
+	{:else}
+		<h1>{schedule.name ?? `Schedule #${schedule.id}`}</h1>
+		<button class="link small" onclick={startRename}>Rename</button>
+	{/if}
+	<span class="badge" class:ok={isPublished}>{schedule.status}</span>
+</div>
+
+<div class="row actions">
+	<button onclick={resolve} disabled={busy}>
+		{resolving ? `Re-solving… ${elapsed} s` : 'Re-solve (keeps pins)'}
+	</button>
+	<button onclick={copy} disabled={busy}>Copy as draft</button>
+	{#if !isPublished}
+		<button class="primary" onclick={publish} disabled={busy || !detail.evaluation.isFeasible}>
+			Publish
+		</button>
+		<button class="danger" onclick={remove} disabled={busy}>Delete</button>
+	{/if}
+	<label class="row small muted">
+		<input type="checkbox" bind:checked={showBackups} /> Show backups
+	</label>
+</div>
+
+{#if error}<p class="error" role="alert">{error}</p>{/if}
+{#if outcome}<SolveOutcomeView {outcome} />{/if}
+
+{#if isPublished}
+	<p class="notice small row">
+		This schedule is published. Changes are recorded in the audit trail.
+		<label class="row">
+			Reason for changes <input bind:value={reason} placeholder="optional" size="30" />
+		</label>
+	</p>
+{/if}
+
+<div class="layout">
+	<div class="grid-wrap">
+		{#key gridVersion}
+			<table class="grid">
+				<thead>
+					<tr>
+						<th>Day</th>
+						{#each facilities as f (f.id)}<th>{f.name}</th>{/each}
+					</tr>
+				</thead>
+				<tbody>
+					{#each days as date (date)}
+						<tr class:weekend={isWeekend(date)} class:holiday={holidays.has(date)}>
+							<th scope="row" class="day">
+								{dayLabel(date)}
+								{#if holidays.has(date)}<div class="small holiday-name">
+										{holidays.get(date)}
+									</div>{/if}
+							</th>
+							{#each facilities as f (f.id)}
+								{@const closed = closedReason(f.id, date)}
+								{@const slot = slots.get(`${f.id}|${date}`)}
+								{@const cost = cellCosts.get(`${f.id}|${date}`)}
+								<td class:closed={closed && !slot} class:empty={!closed && !slot}>
+									{#if closed && !slot}
+										<span class="muted small">{closed}</span>
+									{:else}
+										<div class="cell">
+											<select
+												aria-label="{f.name}, {shortDate(date)}"
+												value={slot?.providerId ?? ''}
+												disabled={busy}
+												onchange={(e) => setProvider(f.id, date, e.currentTarget.value)}
+											>
+												<option value="">— none —</option>
+												{#each data.providers as p (p.id)}
+													{@const elsewhere = workingAt.get(`${p.id}|${date}`)}
+													<option value={p.id}>
+														{p.name}{elsewhere != null && elsewhere !== f.id
+															? ` (at ${data.facilities.find((x) => x.id === elsewhere)?.name})`
+															: ''}
+													</option>
+												{/each}
+											</select>
+											{#if slot}
+												<button
+													class="pin"
+													class:on={slot.pinned}
+													aria-pressed={slot.pinned}
+													title={slot.pinned
+														? 'Pinned: re-solving keeps this. Click to unpin.'
+														: 'Pin: keep this when re-solving'}
+													disabled={busy}
+													onclick={() => togglePin(f.id, date, !slot.pinned)}
+												>
+													{slot.pinned ? 'Pinned' : 'Pin'}
+												</button>
+											{/if}
+											{#if cost}
+												<span class="cost" title={cost.lines.join('\n')}>{cost.total}</span>
+											{/if}
+										</div>
+										{#if showBackups && slot}
+											<select
+												class="backup"
+												aria-label="Backup for {f.name}, {shortDate(date)}"
+												value={slot.backupProviderId ?? ''}
+												disabled={busy}
+												onchange={(e) => setBackup(f.id, date, e.currentTarget.value)}
+											>
+												<option value="">no backup</option>
+												{#each data.providers as p (p.id)}
+													{#if p.id !== slot.providerId}<option value={p.id}>{p.name}</option>{/if}
+												{/each}
+											</select>
+										{/if}
+									{/if}
+								</td>
+							{/each}
+						</tr>
+					{/each}
+				</tbody>
+			</table>
+		{/key}
+	</div>
+
+	<aside>
+		<section class="card">
+			<h2>Score</h2>
+			<p class="total">
+				<span class="num">{detail.evaluation.totalCost}</span>
+				<span class="muted small">lower is better</span>
+			</p>
+			{#if !detail.evaluation.isFeasible}
+				<div class="error">
+					<strong>Breaks hard rules:</strong>
+					<ul>
+						{#each detail.evaluation.violations as v, i (i)}<li>{v.description}</li>{/each}
+					</ul>
+				</div>
+			{/if}
+			{#if costByRule.length > 0}
+				<table class="small full">
+					<tbody>
+						{#each costByRule as [rule, cost] (rule)}
+							<tr><td>{ruleLabel(rule)}</td><td class="num">{cost}</td></tr>
+						{/each}
+					</tbody>
+				</table>
+			{/if}
+			{#if detail.evaluation.backupWarnings.length > 0}
+				<div class="notice small warnings">
+					<strong>Backups</strong>
+					<ul>
+						{#each detail.evaluation.backupWarnings as w, i (i)}<li>{w}</li>{/each}
+					</ul>
+				</div>
+			{/if}
+		</section>
+
+		<section class="card">
+			<h2>Per provider</h2>
+			<table class="small full">
+				<thead>
+					<tr>
+						<th>Provider</th><th class="num">Days</th><th class="num">Wknd</th><th class="num">
+							Hol
+						</th><th class="num">Cost</th>
+					</tr>
+				</thead>
+				<tbody>
+					{#each tally as row (row.name)}
+						<tr>
+							<td>{row.name}</td>
+							<td class="num">{row.days}</td>
+							<td class="num">{row.weekend}</td>
+							<td class="num">{row.holidays}</td>
+							<td class="num">{row.cost}</td>
+						</tr>
+					{/each}
+				</tbody>
+			</table>
+			<p class="muted small">Weekend days are Friday to Sunday.</p>
+		</section>
+
+		{#if detail.evaluation.costs.length > 0}
+			<section class="card">
+				<details>
+					<summary>All costs ({detail.evaluation.costs.length})</summary>
+					<ul class="small costs">
+						{#each [...detail.evaluation.costs].sort((a, b) => b.cost - a.cost) as c, i (i)}
+							<li><span class="num">{c.cost}</span> {c.description}</li>
+						{/each}
+					</ul>
+				</details>
+			</section>
+		{/if}
+	</aside>
+</div>
+
+{#if data.audit.length > 0}
+	<h2>Audit trail</h2>
+	<table class="small">
+		<thead>
+			<tr><th>When</th><th>By</th><th>Day</th><th>Facility</th><th>Change</th><th>Reason</th></tr>
+		</thead>
+		<tbody>
+			{#each data.audit as a (a.id)}
+				<tr>
+					<td>{new Date(a.changedAt).toLocaleString()}</td>
+					<td>{a.changedBy}</td>
+					<td>{shortDate(a.date)}</td>
+					<td>{data.facilities.find((f) => f.id === a.facilityId)?.name ?? `#${a.facilityId}`}</td>
+					<td>{auditField(a.field)}: {nameOf(a.oldProviderId)} → {nameOf(a.newProviderId)}</td>
+					<td>{a.reason ?? ''}</td>
+				</tr>
+			{/each}
+		</tbody>
+	</table>
+{/if}
+
+<style>
+	.title h1 {
+		margin: 0;
+	}
+
+	.actions {
+		margin: 0.75rem 0 1rem;
+	}
+
+	.layout {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) 320px;
+		gap: 1.25rem;
+		align-items: start;
+		margin-top: 1rem;
+	}
+
+	@media (max-width: 1000px) {
+		.layout {
+			grid-template-columns: 1fr;
+		}
+	}
+
+	.grid-wrap {
+		overflow-x: auto;
+	}
+
+	.grid th,
+	.grid td {
+		padding: 0.25rem 0.4rem;
+	}
+
+	.grid .day {
+		white-space: nowrap;
+		font-weight: 500;
+		background: var(--surface);
+	}
+
+	.grid tr.weekend > * {
+		background: var(--weekend);
+	}
+
+	.grid tr.holiday > * {
+		background: var(--holiday);
+	}
+
+	.holiday-name {
+		color: var(--warn);
+		font-weight: 400;
+	}
+
+	.grid td.empty {
+		background: var(--danger-soft) !important;
+	}
+
+	.grid td.closed {
+		background: repeating-linear-gradient(
+			-45deg,
+			#f2f3f5,
+			#f2f3f5 6px,
+			#e9ebee 6px,
+			#e9ebee 12px
+		) !important;
+	}
+
+	.cell {
+		display: flex;
+		gap: 0.3rem;
+		align-items: center;
+	}
+
+	.cell select {
+		min-width: 9rem;
+		padding: 0.15rem 0.3rem;
+	}
+
+	select.backup {
+		margin-top: 0.2rem;
+		font-size: 0.8rem;
+		padding: 0.1rem 0.3rem;
+		color: var(--muted);
+		width: 100%;
+	}
+
+	.pin {
+		font-size: 0.75rem;
+		padding: 0.1rem 0.4rem;
+		color: var(--muted);
+	}
+
+	.pin.on {
+		background: var(--accent-soft);
+		border-color: var(--accent);
+		color: var(--accent);
+		font-weight: 600;
+	}
+
+	.cost {
+		font-size: 0.75rem;
+		font-weight: 600;
+		color: var(--warn);
+		background: var(--warn-soft);
+		border-radius: 999px;
+		padding: 0 0.4rem;
+		cursor: help;
+	}
+
+	aside {
+		display: flex;
+		flex-direction: column;
+		gap: 1rem;
+	}
+
+	aside h2 {
+		margin-top: 0;
+	}
+
+	.total {
+		display: flex;
+		align-items: baseline;
+		gap: 0.5rem;
+		margin: 0 0 0.75rem;
+	}
+
+	.total .num {
+		font-size: 2rem;
+		font-weight: 700;
+		font-variant-numeric: tabular-nums;
+	}
+
+	table.full {
+		width: 100%;
+	}
+
+	.warnings {
+		margin-top: 0.75rem;
+	}
+
+	ul {
+		margin: 0.25rem 0 0;
+		padding-left: 1.1rem;
+	}
+
+	ul.costs {
+		max-height: 24rem;
+		overflow-y: auto;
+	}
+
+	ul.costs .num {
+		display: inline-block;
+		min-width: 2.5rem;
+		font-weight: 600;
+	}
+</style>

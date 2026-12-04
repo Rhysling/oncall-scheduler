@@ -22,7 +22,8 @@ public static class AuthEndpoints
     public static void Map(RouteGroupBuilder group)
     {
         group.MapPost("/login", Login).WithName("Login").AllowAnonymous();
-        group.MapPost("/logout", Logout).WithName("Logout");
+        // Cast: a (HttpContext) => Task handler would otherwise bind as a raw RequestDelegate (result ignored, not in OpenAPI).
+        group.MapPost("/logout", (Delegate)Logout).WithName("Logout");
         group.MapGet("/me", Me).WithName("CurrentUser");
     }
 

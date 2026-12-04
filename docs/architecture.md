@@ -106,8 +106,16 @@ oncall-scheduler/
       - `solver-runs`: each run with its inputs saved as JSON
     - **Solving:** one solve at a time (a queue of one). The time limit is 1–120 seconds, default 30. Every run is recorded; a draft is saved when a schedule was found.
     - **Database:** `Database:Path` (default `data/oncall.db` under the app folder). Migrations run at startup.
-    - **The UI** will be served from `wwwroot`. Unknown `/api` paths return 404; any other path returns `index.html` for client-side routing.
+    - **The UI** is served from `wwwroot`. Unknown `/api` paths return 404; any other path returns `index.html` for client-side routing.
     - **Proof of optimality:** with many interchangeable providers and few preferences, CP-SAT finds the best schedule quickly but may not prove it is best before the time limit. The status is then Feasible, not Optimal. At real size with real preferences, solves usually finish proven in under 5 seconds.
+    - **JSON numbers are strict** (no numbers as strings), so the OpenAPI schema types them as plain numbers. A test checks that every `/api` endpoint appears in the OpenAPI document.
+13. **UI** (`web/`): SvelteKit 3 + TypeScript, built with adapter-static as a single-page app (`index.html` fallback, no server rendering).
+    - **API client:** `openapi-fetch`, typed by `openapi-typescript` from the API's OpenAPI document. `openapi.json` and the generated `schema.d.ts` are committed, so building the UI doesn't need the API running.
+    - **Development:** Vite proxies `/api` to the API, so the browser sees one origin and the SameSite=Strict cookie works as in production.
+    - **Session:** the root layout loads `/api/auth/me` and sends signed-out users to `/login?next=…`. Page loads wait for that check. A 401 from any other call (an expired session) also goes to sign-in.
+    - **Screens so far:** sign-in; schedules for a month (generate, solver runs); one schedule (day × facility grid with provider, pin and backup per slot; score with plain-language breakdown, hard-rule violations and backup warnings; per-provider days, weekend days and holidays; re-solve, copy, rename, publish, delete; audit trail with a reason for changes to a published schedule); providers with FTE periods; facilities with open dates and days without coverage; holidays.
+    - **Still to build:** date and facility preferences, custom rules, history import, scoring weights and history start date.
+    - **Grid cost badges** leave out facility-preference costs. At the default preference every assignment costs the same, so they'd mark every cell.
 
 ## 5. Solver model sketch
 
