@@ -53,6 +53,26 @@ public sealed class ScheduleProblem
     public ScoringWeights Weights { get; init; } = ScoringWeights.Default;
 
     private ILookup<int, FtePeriod>? _fteByProvider;
+    private Dictionary<(int FacilityId, DateOnly Date), int>? _historyByFacilityDay;
+    private HashSet<(int ProviderId, DateOnly Date)>? _historyByProviderDay;
+
+    /// <summary>Provider who covered a facility on a history date, if recorded.</summary>
+    public int? HistoryProviderAt(int facilityId, DateOnly date)
+    {
+        _historyByFacilityDay ??= History
+            .GroupBy(a => (a.FacilityId, a.Date))
+            .ToDictionary(g => g.Key, g => g.First().ProviderId);
+        return _historyByFacilityDay.TryGetValue((facilityId, date), out var p) ? p : null;
+    }
+
+    public bool WorkedInHistory(int providerId, DateOnly date)
+    {
+        _historyByProviderDay ??= History.Select(a => (a.ProviderId, a.Date)).ToHashSet();
+        return _historyByProviderDay.Contains((providerId, date));
+    }
+
+    /// <summary>A date is known if it is in this month, or in history on or after <see cref="HistoryStart"/>.</summary>
+    public bool IsKnownDay(DateOnly date) => IsInMonth(date) || (date < FirstDay && date >= HistoryStart);
 
     public DateOnly FirstDay => new(Year, Month, 1);
 

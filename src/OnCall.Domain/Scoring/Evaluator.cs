@@ -10,6 +10,8 @@ public static class Rules
     public const string BalanceTotalRolling = "BalanceTotalRolling";
     public const string BalanceWeekendRolling = "BalanceWeekendRolling";
     public const string BalanceHolidayRolling = "BalanceHolidayRolling";
+    public const string WeekendHandoff = "WeekendHandoff";
+    public const string BackToBackWeekends = "BackToBackWeekends";
 
     // Hard
     public const string Uncovered = "Uncovered";
@@ -135,6 +137,35 @@ public static class Evaluator
             if (worst.DeviationTenths > 0)
                 costs.Add(new(rule.Name, worst.ProviderId, null, null, rule.Weight * worst.DeviationTenths,
                     $"Largest deviation, counted again: {Line(worst)}."));
+        }
+
+        // Weekends: who covered each known day, from this schedule or from history.
+        int? CoveredBy(int facilityId, DateOnly d) => problem.IsInMonth(d)
+            ? byFacilityDay[(facilityId, d)].Select(a => (int?)a.ProviderId).FirstOrDefault()
+            : problem.HistoryProviderAt(facilityId, d);
+
+        if (problem.Weights.WeekendHandoff > 0)
+        {
+            foreach (var pair in WeekendRules.HandoffPairs(problem))
+            {
+                var (from, to) = (CoveredBy(pair.FacilityId, pair.From), CoveredBy(pair.FacilityId, pair.To));
+                if (from is null || to is null || from == to) continue; // an uncovered day is already a violation
+                costs.Add(new(Rules.WeekendHandoff, to.Value, pair.To, pair.FacilityId, problem.Weights.WeekendHandoff,
+                    $"{F(pair.FacilityId)}, weekend of {pair.Weekend.Label}: handoff {pair.From:ddd} → {pair.To:ddd} ({P(from.Value)} → {P(to.Value)})."));
+            }
+        }
+
+        if (problem.Weights.BackToBackWeekends > 0)
+        {
+            bool Worked(int providerId, Weekend w) =>
+                WeekendRules.WorkedInHistory(problem, providerId, w)
+                || WeekendRules.CurrentDays(problem, w).Any(d => byProviderDay[(providerId, d)].Any());
+
+            foreach (var pair in WeekendRules.BackToBackPairs(problem))
+            foreach (var p in problem.Providers)
+                if (Worked(p.Id, pair.First) && Worked(p.Id, pair.Second))
+                    costs.Add(new(Rules.BackToBackWeekends, p.Id, pair.Second.Friday, null, problem.Weights.BackToBackWeekends,
+                        $"{P(p.Id)} works back-to-back weekends {pair.First.Label} and {pair.Second.Label}."));
         }
 
         return new EvaluationResult(costs.Sum(c => c.Cost), costs, violations);

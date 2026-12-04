@@ -53,6 +53,7 @@ public static class CalendarRules
 /// Objective weights. Integers, because CP-SAT needs integer coefficients.
 /// Preference weights are per preference level. Balance weights are per tenth of a day of deviation from a
 /// provider's fair share (so 4 means 40 per whole day), applied to the sum of all deviations plus the largest one.
+/// Weekend weights are per handoff (provider change at a facility Fri→Sat or Sat→Sun) and per back-to-back pair.
 /// A weight of 0 switches the rule off.
 /// </summary>
 public sealed record ScoringWeights(
@@ -61,7 +62,9 @@ public sealed record ScoringWeights(
     int BalanceTotalMonth = 1,
     int BalanceTotalRolling = 4,
     int BalanceWeekendRolling = 3,
-    int BalanceHolidayRolling = 3)
+    int BalanceHolidayRolling = 3,
+    int WeekendHandoff = 20,
+    int BackToBackWeekends = 40)
 {
     public static ScoringWeights Default { get; } = new();
 }

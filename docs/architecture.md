@@ -82,8 +82,9 @@ Hard constraints:
 
 Soft terms (weighted and summed into one objective to minimize):
 - date preference and facility preference
-- weekend block: penalty for each weekend where p works some, but not all, of Fri–Sun at a single facility
+- weekend handoff: penalty each time the provider at a facility changes from Fri → Sat or Sat → Sun (skipped where the facility is closed)
 - back-to-back weekends: penalty when p works any day of weekend w and of weekend w+1 (w−1 comes from history)
+- weekends spanning two months: only known days count (this month, plus history on or after its start). In April's run, Fri Apr 30 is scored alone. May's run treats Apr 30 as history and favors the same provider at that facility on May 1–2. Implemented in `OnCall.Domain.Scoring.WeekendRules`; default weights are 20 per handoff and 40 per back-to-back pair.
 - total-day balancing: deviation from the FTE-scaled share within the month (light weight) and over the rolling 3-month window (heavy weight)
 - weekend balancing: deviation of each provider's weekend days from their FTE-scaled share over the rolling 3-month window
 - holiday balancing: deviation from the FTE-scaled share over the rolling 12 months

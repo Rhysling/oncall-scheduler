@@ -61,6 +61,8 @@ public class CpSatSchedulerTests
             Providers = [new(1, "Alpha"), new(2, "Bravo")],
             Facilities = [new(10, "North"), new(11, "South")],
             FacilityPreferences = new Dictionary<(int, int), int> { [(1, 10)] = 5, [(1, 11)] = 2, [(2, 10)] = 2, [(2, 11)] = 5 },
+            // Both providers must work every day, so back-to-back weekends are unavoidable; test preferences only.
+            Weights = new ScoringWeights(WeekendHandoff: 0, BackToBackWeekends: 0),
         };
         var result = CpSatScheduler.Solve(problem, Options);
         Assert.Equal(SolveStatus.Optimal, result.Status);
@@ -153,6 +155,48 @@ public class CpSatSchedulerTests
         var result = CpSatScheduler.Solve(problem, Options);
         Assert.Equal(9, result.Assignments.Count(a => a.ProviderId == 1));
         Assert.Equal(19, result.Assignments.Count(a => a.ProviderId == 2));
+    }
+
+    private static readonly ScoringWeights WeekendOnly = new(
+        DatePreference: 0, FacilityPreference: 0,
+        BalanceTotalMonth: 0, BalanceTotalRolling: 0, BalanceWeekendRolling: 0, BalanceHolidayRolling: 0);
+
+    [Fact]
+    public void Keeps_weekends_whole_and_alternates_them()
+    {
+        var problem = new ScheduleProblem
+        {
+            Year = 2027, Month = 2,
+            Providers = [new(1, "Alpha"), new(2, "Bravo")],
+            Facilities = [new(10, "North")],
+            Weights = WeekendOnly,
+        };
+        var result = CpSatScheduler.Solve(problem, Options);
+        Assert.Equal(0, result.ObjectiveValue);
+
+        var weekendOwners = WeekendRules.WeekendsAround(problem).Skip(1)
+            .Select(w => result.Assignments.Where(a => w.Days.Contains(a.Date)).Select(a => a.ProviderId).Distinct().Single())
+            .ToList();
+        for (var i = 1; i < weekendOwners.Count; i++)
+            Assert.NotEqual(weekendOwners[i - 1], weekendOwners[i]);
+    }
+
+    [Fact]
+    public void Continues_a_weekend_that_started_in_the_previous_month()
+    {
+        // May 2027 starts on a Saturday. Alpha covered Fri Apr 30, so Alpha should take May 1–2.
+        var problem = new ScheduleProblem
+        {
+            Year = 2027, Month = 5,
+            Providers = [new(1, "Alpha"), new(2, "Bravo")],
+            Facilities = [new(10, "North")],
+            History = [new Assignment(10, new DateOnly(2027, 4, 30), 1)],
+            Weights = WeekendOnly,
+        };
+        var result = CpSatScheduler.Solve(problem, Options);
+        Assert.Contains(new Assignment(10, new DateOnly(2027, 5, 1), 1), result.Assignments);
+        Assert.Contains(new Assignment(10, new DateOnly(2027, 5, 2), 1), result.Assignments);
+        Assert.Equal(result.ObjectiveValue, Evaluator.Evaluate(problem, result.Assignments).TotalCost);
     }
 
     [Fact]

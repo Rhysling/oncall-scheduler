@@ -116,6 +116,8 @@ public static class CpSatScheduler
             objective.AddTerm(worst, rule.Weight);
         }
 
+        AddWeekendRules(problem, model, x, byProviderDay, objective);
+
         model.Minimize(objective);
 
         var solver = new CpSolver
@@ -145,5 +147,86 @@ public static class CpSatScheduler
 
         return new SolveResult(mapped, assignments,
             (long)Math.Round(solver.ObjectiveValue), (long)Math.Round(solver.BestObjectiveBound), sw.Elapsed, []);
+    }
+
+    /// <summary>
+    /// Weekend handoffs and back-to-back weekends. Every AND/OR is modeled exactly (not just bounded), so the
+    /// objective equals the Evaluator's score for any solution. History days enter as constants.
+    /// </summary>
+    private static void AddWeekendRules(ScheduleProblem problem, CpModel model,
+        Dictionary<(int P, int F, DateOnly D), BoolVar> x, ILookup<(int, DateOnly), BoolVar> byProviderDay,
+        LinearExprBuilder objective)
+    {
+        BoolVar And(ILiteral a, ILiteral b, string name)
+        {
+            var y = model.NewBoolVar(name);
+            model.AddImplication(y, a);
+            model.AddImplication(y, b);
+            model.AddBoolOr([y, a.Not(), b.Not()]);
+            return y;
+        }
+
+        // Handoff cost w unless the same provider covers both days: w · (1 − Σ_p same_p).
+        var handoffWeight = problem.Weights.WeekendHandoff;
+        if (handoffWeight > 0)
+        {
+            foreach (var pair in WeekendRules.HandoffPairs(problem))
+            {
+                objective.Add(handoffWeight);
+                if (problem.IsInMonth(pair.From))
+                {
+                    foreach (var p in problem.Providers)
+                        if (x.TryGetValue((p.Id, pair.FacilityId, pair.From), out var a)
+                            && x.TryGetValue((p.Id, pair.FacilityId, pair.To), out var b))
+                            objective.AddTerm(And(a, b, $"same_p{p.Id}_f{pair.FacilityId}_{pair.From:yyyyMMdd}"), -handoffWeight);
+                }
+                else if (problem.HistoryProviderAt(pair.FacilityId, pair.From) is { } previous
+                         && x.TryGetValue((previous, pair.FacilityId, pair.To), out var continues))
+                {
+                    objective.AddTerm(continues, -handoffWeight);
+                }
+            }
+        }
+
+        // Back-to-back: w · (worked(p, w1) ∧ worked(p, w2)).
+        var backToBackWeight = problem.Weights.BackToBackWeekends;
+        if (backToBackWeight > 0)
+        {
+            // worked(p, w): Always (worked it in history), Never (no history, no possible assignment),
+            // or an exact OR over this month's assignment variables.
+            var worked = new Dictionary<(int, DateOnly), (bool Always, BoolVar? Literal)>();
+            (bool Always, BoolVar? Literal) Worked(int providerId, Weekend w)
+            {
+                if (worked.TryGetValue((providerId, w.Friday), out var cached)) return cached;
+                (bool, BoolVar?) result;
+                if (WeekendRules.WorkedInHistory(problem, providerId, w))
+                    result = (true, null);
+                else
+                {
+                    var vars = WeekendRules.CurrentDays(problem, w).SelectMany(d => byProviderDay[(providerId, d)]).ToList();
+                    if (vars.Count == 0) result = (false, null);
+                    else if (vars.Count == 1) result = (false, vars[0]);
+                    else
+                    {
+                        var any = model.NewBoolVar($"wkd_p{providerId}_{w.Friday:yyyyMMdd}");
+                        model.AddMaxEquality(any, vars);
+                        result = (false, any);
+                    }
+                }
+                worked[(providerId, w.Friday)] = result;
+                return result;
+            }
+
+            foreach (var pair in WeekendRules.BackToBackPairs(problem))
+            foreach (var p in problem.Providers)
+            {
+                var (a, b) = (Worked(p.Id, pair.First), Worked(p.Id, pair.Second));
+                if (a.Always && b.Always) objective.Add(backToBackWeight);
+                else if (a.Always && b.Literal is { } bOnly) objective.AddTerm(bOnly, backToBackWeight);
+                else if (b.Always && a.Literal is { } aOnly) objective.AddTerm(aOnly, backToBackWeight);
+                else if (a.Literal is { } la && b.Literal is { } lb)
+                    objective.AddTerm(And(la, lb, $"b2b_p{p.Id}_{pair.Second.Friday:yyyyMMdd}"), backToBackWeight);
+            }
+        }
     }
 }

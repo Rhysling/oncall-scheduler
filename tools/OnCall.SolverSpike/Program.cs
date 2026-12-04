@@ -35,6 +35,7 @@ var cell = result.Assignments.ToDictionary(a => (a.FacilityId, a.Date), a => a.P
 Console.WriteLine("Date             " + string.Join("", problem.Facilities.Select(f => f.Name.PadRight(10))));
 foreach (var d in problem.Days)
 {
+    if (d.DayOfWeek == DayOfWeek.Friday) Console.WriteLine();
     Console.Write($"{d:ddd yyyy-MM-dd}   ");
     foreach (var f in problem.Facilities)
     {

@@ -8,9 +8,10 @@ public class EvaluatorTests
     // February 2027: 28 days. Two providers, one facility.
     private static readonly DateOnly Feb1 = new(2027, 2, 1);
 
-    /// <summary>These tests cover preferences and hard rules; balancing has its own tests.</summary>
-    internal static readonly ScoringWeights NoBalancing =
-        new(BalanceTotalMonth: 0, BalanceTotalRolling: 0, BalanceWeekendRolling: 0, BalanceHolidayRolling: 0);
+    /// <summary>These tests cover preferences and hard rules; balancing and weekends have their own tests.</summary>
+    internal static readonly ScoringWeights PreferencesOnly =
+        new(BalanceTotalMonth: 0, BalanceTotalRolling: 0, BalanceWeekendRolling: 0, BalanceHolidayRolling: 0,
+            WeekendHandoff: 0, BackToBackWeekends: 0);
 
     private static ScheduleProblem Problem(
         Dictionary<(int, DateOnly), int>? datePrefs = null,
@@ -24,7 +25,7 @@ public class EvaluatorTests
         DatePreferences = datePrefs ?? [],
         FacilityPreferences = facilityPrefs ?? new() { [(1, 10)] = 5, [(2, 10)] = 5 },
         NoCoverageNeeded = noCoverage ?? [],
-        Weights = NoBalancing,
+        Weights = PreferencesOnly,
     };
 
     /// <summary>Provider 1 every day except where overridden.</summary>
@@ -67,7 +68,7 @@ public class EvaluatorTests
             Year = 2027, Month = 2,
             Providers = [new(1, "Alpha"), new(2, "Bravo")],
             Facilities = [new(10, "North"), new(11, "South")],
-            Weights = NoBalancing,
+            Weights = PreferencesOnly,
         };
         var schedule = p.Days.SelectMany(d => new[] { new Assignment(10, d, 1), new Assignment(11, d, 2) }).ToList();
         schedule.Add(new Assignment(10, Feb1, 2)); // Bravo also at North on Feb 1 → North double covered, Bravo double booked
