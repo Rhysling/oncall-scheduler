@@ -1,0 +1,116 @@
+namespace OnCall.Domain.Scoring;
+
+public static class Rules
+{
+    // Soft
+    public const string FacilityPreference = "FacilityPreference";
+    public const string AvoidedDate = "AvoidedDate";
+    public const string MissedPreferredDate = "MissedPreferredDate";
+
+    // Hard
+    public const string Uncovered = "Uncovered";
+    public const string DoubleCovered = "DoubleCovered";
+    public const string ProviderDoubleBooked = "ProviderDoubleBooked";
+    public const string ForbiddenDate = "ForbiddenDate";
+    public const string MustDateMissed = "MustDateMissed";
+    public const string CannotFacility = "CannotFacility";
+    public const string CoverageNotNeeded = "CoverageNotNeeded";
+    public const string InvalidAssignment = "InvalidAssignment";
+}
+
+/// <summary>One soft-rule cost, explained.</summary>
+public sealed record CostItem(string Rule, int ProviderId, DateOnly? Date, int? FacilityId, int Cost, string Description);
+
+/// <summary>One broken hard rule, explained.</summary>
+public sealed record Violation(string Rule, string Description);
+
+public sealed record EvaluationResult(int TotalCost, IReadOnlyList<CostItem> Costs, IReadOnlyList<Violation> Violations)
+{
+    public bool IsFeasible => Violations.Count == 0;
+
+    public IReadOnlyDictionary<string, int> CostByRule =>
+        Costs.GroupBy(c => c.Rule).ToDictionary(g => g.Key, g => g.Sum(c => c.Cost));
+}
+
+/// <summary>
+/// Scores any schedule (generated, hand-edited or partial) against the rules. This is the single source of
+/// truth for the fit score; the solver's objective must equal <see cref="EvaluationResult.TotalCost"/>.
+/// </summary>
+public static class Evaluator
+{
+    public static EvaluationResult Evaluate(ScheduleProblem problem, IReadOnlyCollection<Assignment> schedule)
+    {
+        var costs = new List<CostItem>();
+        var violations = new List<Violation>();
+        var providers = problem.Providers.ToDictionary(p => p.Id);
+        var facilities = problem.Facilities.ToDictionary(f => f.Id);
+        string P(int id) => providers.TryGetValue(id, out var p) ? p.Name : $"provider #{id}";
+        string F(int id) => facilities.TryGetValue(id, out var f) ? f.Name : $"facility #{id}";
+
+        // Keep only assignments that refer to real things in this month; report the rest.
+        var valid = new List<Assignment>();
+        foreach (var a in schedule)
+        {
+            if (!providers.ContainsKey(a.ProviderId) || !facilities.ContainsKey(a.FacilityId) || !problem.IsInMonth(a.Date))
+                violations.Add(new(Rules.InvalidAssignment, $"{P(a.ProviderId)} at {F(a.FacilityId)} on {a.Date:yyyy-MM-dd}: unknown provider/facility or date outside {problem.FirstDay:yyyy-MM}."));
+            else
+                valid.Add(a);
+        }
+
+        // Facility-day coverage.
+        var byFacilityDay = valid.ToLookup(a => (a.FacilityId, a.Date));
+        foreach (var f in problem.Facilities)
+        foreach (var d in problem.Days)
+        {
+            var count = byFacilityDay[(f.Id, d)].Count();
+            var required = problem.RequiresCoverage(f.Id, d);
+            if (required && count == 0)
+                violations.Add(new(Rules.Uncovered, $"{F(f.Id)} has no provider on {d:yyyy-MM-dd}."));
+            if (count > 1)
+                violations.Add(new(Rules.DoubleCovered, $"{F(f.Id)} has {count} providers on {d:yyyy-MM-dd}: {string.Join(", ", byFacilityDay[(f.Id, d)].Select(a => P(a.ProviderId)))}."));
+            if (!required && count > 0)
+                violations.Add(new(Rules.CoverageNotNeeded, $"{F(f.Id)} does not need coverage on {d:yyyy-MM-dd} but has an assignment."));
+        }
+
+        // Provider-level hard rules.
+        var byProviderDay = valid.ToLookup(a => (a.ProviderId, a.Date));
+        foreach (var p in problem.Providers)
+        foreach (var d in problem.Days)
+        {
+            var assigned = byProviderDay[(p.Id, d)].ToList();
+            var pref = problem.DatePreferenceOf(p.Id, d);
+            if (assigned.Count > 1)
+                violations.Add(new(Rules.ProviderDoubleBooked, $"{P(p.Id)} is assigned to {assigned.Count} facilities on {d:yyyy-MM-dd}."));
+            if (assigned.Count > 0 && pref == DatePreference.Forbidden)
+                violations.Add(new(Rules.ForbiddenDate, $"{P(p.Id)} is assigned on {d:yyyy-MM-dd}, which is Forbidden for them."));
+            if (assigned.Count == 0 && pref == DatePreference.Must)
+                violations.Add(new(Rules.MustDateMissed, $"{P(p.Id)} must work {d:yyyy-MM-dd} but is not assigned."));
+
+            if (assigned.Count == 0)
+            {
+                var missed = CostModel.MissedPreferredDateCost(problem, p.Id, d);
+                if (missed > 0)
+                    costs.Add(new(Rules.MissedPreferredDate, p.Id, d, null, missed, $"{P(p.Id)} asked for {d:yyyy-MM-dd} (preference +{pref}) but is not assigned."));
+            }
+        }
+
+        // Per-assignment soft costs and the Cannot rule.
+        foreach (var a in valid)
+        {
+            if (problem.FacilityPreferenceOf(a.ProviderId, a.FacilityId) == FacilityPreference.Cannot)
+                violations.Add(new(Rules.CannotFacility, $"{P(a.ProviderId)} is assigned to {F(a.FacilityId)} on {a.Date:yyyy-MM-dd}, which they cannot cover."));
+
+            var facilityCost = CostModel.FacilityPreferenceCost(problem, a.ProviderId, a.FacilityId);
+            if (facilityCost > 0)
+                costs.Add(new(Rules.FacilityPreference, a.ProviderId, a.Date, a.FacilityId, facilityCost,
+                    $"{P(a.ProviderId)} at {F(a.FacilityId)} on {a.Date:yyyy-MM-dd} (facility preference {problem.FacilityPreferenceOf(a.ProviderId, a.FacilityId)} of {FacilityPreference.Highest})."));
+
+            var avoidedCost = CostModel.AvoidedDateCost(problem, a.ProviderId, a.Date);
+            if (avoidedCost > 0)
+                costs.Add(new(Rules.AvoidedDate, a.ProviderId, a.Date, a.FacilityId, avoidedCost,
+                    $"{P(a.ProviderId)} is assigned on {a.Date:yyyy-MM-dd}, which they asked to avoid (preference {problem.DatePreferenceOf(a.ProviderId, a.Date)})."));
+        }
+
+        return new EvaluationResult(costs.Sum(c => c.Cost), costs, violations);
+    }
+}

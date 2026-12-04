@@ -1,0 +1,119 @@
+using System.Diagnostics;
+using Google.OrTools.Sat;
+using OnCall.Domain;
+using OnCall.Domain.Scoring;
+
+namespace OnCall.Solver;
+
+public sealed record SolverOptions(double TimeLimitSeconds = 30, int Workers = 8);
+
+public enum SolveStatus
+{
+    /// <summary>Best possible schedule under the current rules.</summary>
+    Optimal,
+    /// <summary>A valid schedule, but the time limit ran out before it was proven best.</summary>
+    Feasible,
+    /// <summary>The hard rules cannot all be satisfied.</summary>
+    Infeasible,
+    /// <summary>Time ran out before any valid schedule was found.</summary>
+    Unknown,
+    /// <summary>The input or the model was malformed.</summary>
+    Invalid,
+}
+
+public sealed record SolveResult(
+    SolveStatus Status,
+    IReadOnlyList<Assignment> Assignments,
+    long? ObjectiveValue,
+    long? BestBound,
+    TimeSpan WallTime,
+    IReadOnlyList<string> Errors);
+
+/// <summary>Builds a CP-SAT model for one month from a <see cref="ScheduleProblem"/> and solves it.</summary>
+public static class CpSatScheduler
+{
+    public static SolveResult Solve(ScheduleProblem problem, SolverOptions? options = null)
+    {
+        options ??= new SolverOptions();
+        var errors = problem.Validate();
+        if (errors.Count > 0)
+            return new SolveResult(SolveStatus.Invalid, [], null, null, TimeSpan.Zero, errors);
+
+        var model = new CpModel();
+        var days = problem.Days.ToList();
+
+        // x[p,f,d] exists only where the assignment is allowed: coverage needed, not Forbidden, not Cannot.
+        var x = new Dictionary<(int P, int F, DateOnly D), BoolVar>();
+        foreach (var p in problem.Providers)
+        foreach (var f in problem.Facilities)
+        foreach (var d in days)
+            if (problem.RequiresCoverage(f.Id, d) && problem.IsEligible(p.Id, f.Id, d))
+                x[(p.Id, f.Id, d)] = model.NewBoolVar($"x_p{p.Id}_f{f.Id}_{d:yyyyMMdd}");
+
+        var byFacilityDay = x.ToLookup(kv => (kv.Key.F, kv.Key.D), kv => (ILiteral)kv.Value);
+        var byProviderDay = x.ToLookup(kv => (kv.Key.P, kv.Key.D), kv => kv.Value);
+
+        // Hard: each facility-day needing coverage has exactly one provider.
+        foreach (var f in problem.Facilities)
+        foreach (var d in days)
+            if (problem.RequiresCoverage(f.Id, d))
+                model.AddExactlyOne(byFacilityDay[(f.Id, d)]); // empty → infeasible, as it should be
+
+        // Hard: a provider covers at most one facility per day; exactly one on Must dates.
+        foreach (var p in problem.Providers)
+        foreach (var d in days)
+        {
+            var lits = byProviderDay[(p.Id, d)].Cast<ILiteral>().ToList();
+            if (problem.DatePreferenceOf(p.Id, d) == DatePreference.Must)
+                model.AddExactlyOne(lits);
+            else if (lits.Count > 1)
+                model.AddAtMostOne(lits);
+        }
+
+        // Objective: the same per-term costs the Evaluator uses (CostModel).
+        var objective = LinearExpr.NewBuilder();
+        foreach (var ((p, f, d), v) in x)
+        {
+            var cost = CostModel.FacilityPreferenceCost(problem, p, f) + CostModel.AvoidedDateCost(problem, p, d);
+            if (cost != 0) objective.AddTerm(v, cost);
+        }
+        foreach (var p in problem.Providers)
+        foreach (var d in days)
+        {
+            // Missed preferred date costs c when the provider is not working that day: c · (1 − Σ_f x[p,f,d]).
+            var c = CostModel.MissedPreferredDateCost(problem, p.Id, d);
+            if (c == 0) continue;
+            objective.Add(c);
+            foreach (var v in byProviderDay[(p.Id, d)]) objective.AddTerm(v, -c);
+        }
+        model.Minimize(objective);
+
+        var solver = new CpSolver
+        {
+            StringParameters = $"max_time_in_seconds:{options.TimeLimitSeconds} num_workers:{options.Workers}",
+        };
+        var sw = Stopwatch.StartNew();
+        var status = solver.Solve(model);
+        sw.Stop();
+
+        var mapped = status switch
+        {
+            CpSolverStatus.Optimal => SolveStatus.Optimal,
+            CpSolverStatus.Feasible => SolveStatus.Feasible,
+            CpSolverStatus.Infeasible => SolveStatus.Infeasible,
+            CpSolverStatus.ModelInvalid => SolveStatus.Invalid,
+            _ => SolveStatus.Unknown,
+        };
+        if (mapped is not (SolveStatus.Optimal or SolveStatus.Feasible))
+            return new SolveResult(mapped, [], null, null, sw.Elapsed,
+                mapped == SolveStatus.Invalid ? [model.Validate()] : []);
+
+        var assignments = x.Where(kv => solver.BooleanValue(kv.Value))
+            .Select(kv => new Assignment(kv.Key.F, kv.Key.D, kv.Key.P))
+            .OrderBy(a => a.Date).ThenBy(a => a.FacilityId)
+            .ToList();
+
+        return new SolveResult(mapped, assignments,
+            (long)Math.Round(solver.ObjectiveValue), (long)Math.Round(solver.BestObjectiveBound), sw.Elapsed, []);
+    }
+}
