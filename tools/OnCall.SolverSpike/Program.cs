@@ -1,7 +1,11 @@
 ﻿// Solver spike: generate a fake month, solve it with CP-SAT, score the result with the Evaluator,
 // and check that the two agree.
 //
-//   dotnet run --project tools/OnCall.SolverSpike -- [--seed 1] [--month 2027-01] [--providers 8] [--facilities 3] [--time 30]
+//   dotnet run --project tools/OnCall.SolverSpike -- [--seed 1] [--month 2027-01] [--providers 8] [--facilities 3] [--time 30] [--demo-conflict]
+//
+// --demo-conflict plants two impossible requests to show the infeasibility explanation:
+//   more providers marked Must on the 12th than there are facilities, and the departing provider marked Must
+//   after their last day.
 
 using OnCall.Domain;
 using OnCall.Domain.Samples;
@@ -17,11 +21,25 @@ var year = int.Parse(monthArg[..4]);
 var month = int.Parse(monthArg[5..]);
 
 var problem = SampleProblemFactory.Create(seed, year, month, providerCount, facilityCount);
+if (args.Contains("--demo-conflict")) problem = PlantConflicts(problem);
 Console.WriteLine($"Problem: {problem.FirstDay:MMMM yyyy}, {providerCount} providers, {facilityCount} facilities, seed {seed}");
 
 var result = CpSatScheduler.Solve(problem, new SolverOptions(TimeLimitSeconds: timeLimit));
 Console.WriteLine($"Solver:  {result.Status} in {result.WallTime.TotalMilliseconds:N0} ms, objective {result.ObjectiveValue}, bound {result.BestBound}");
 foreach (var e in result.Errors) Console.WriteLine($"  error: {e}");
+if (result.Conflicts.Count > 0)
+{
+    Console.WriteLine();
+    Console.WriteLine($"No schedule is possible. {result.Conflicts.Count} conflict(s) found:");
+    for (var i = 0; i < result.Conflicts.Count; i++)
+    {
+        var c = result.Conflicts[i];
+        Console.WriteLine($"  {i + 1}. {c.Summary}");
+        if (c.Items.Count > 1)
+            foreach (var item in c.Items) Console.WriteLine($"       - {item.Description}");
+    }
+    Console.WriteLine($"  Note: {InfeasibilityExplainer.StructuralNote}");
+}
 if (result.Status is not (SolveStatus.Optimal or SolveStatus.Feasible)) return 1;
 
 var eval = Evaluator.Evaluate(problem, result.Assignments);
@@ -85,6 +103,27 @@ foreach (var p in problem.Providers)
 
 foreach (var v in eval.Violations) Console.WriteLine($"VIOLATION {v.Rule}: {v.Description}");
 return parity && eval.IsFeasible ? 0 : 2;
+
+static ScheduleProblem PlantConflicts(ScheduleProblem p)
+{
+    var prefs = p.DatePreferences.ToDictionary(kv => kv.Key, kv => kv.Value);
+    // 1. One more Must on the 12th than there are facilities needing coverage that day.
+    var twelfth = p.FirstDay.AddDays(11);
+    var open = p.Facilities.Count(f => p.RequiresCoverage(f.Id, twelfth));
+    foreach (var provider in p.Providers.Where(x => p.IsActive(x.Id, twelfth)).Take(open + 1))
+        prefs[(provider.Id, twelfth)] = DatePreference.Must;
+    // 2. The departing provider (inactive at month end) must work the last day.
+    if (p.Providers.FirstOrDefault(x => !p.IsActive(x.Id, p.LastDay) && p.IsActive(x.Id, p.FirstDay)) is { } leaver)
+        prefs[(leaver.Id, p.LastDay)] = DatePreference.Must;
+
+    return new ScheduleProblem
+    {
+        Year = p.Year, Month = p.Month, Providers = p.Providers, Facilities = p.Facilities,
+        DatePreferences = prefs, FacilityPreferences = p.FacilityPreferences, NoCoverageNeeded = p.NoCoverageNeeded,
+        FtePeriods = p.FtePeriods, Holidays = p.Holidays, History = p.History, HistoryStartsOn = p.HistoryStartsOn,
+        Weights = p.Weights,
+    };
+}
 
 string? Arg(string name)
 {

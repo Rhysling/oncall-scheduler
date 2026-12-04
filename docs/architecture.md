@@ -57,7 +57,11 @@ oncall-scheduler/
 
 1. **One process, one container, one Fly machine.** SvelteKit is built as static files and served by the .NET app.
 2. **The Evaluator is the single source of truth for scoring.** `OnCall.Domain.Evaluator` scores any complete or partial schedule and returns a cost per rule and per instance (e.g. "Dr. A: back-to-back weekends Mar 6–8 / Mar 13–15, cost 40"). Generated and hand-edited schedules are scored the same way. A test checks that the solver's objective value equals the Evaluator's score for the solver's own output.
-3. **Solver: Google OR-Tools CP-SAT** through the `Google.OrTools` NuGet package. Each run has a time limit and reports whether its result is optimal or only feasible. When the hard constraints cannot all be met, report which ones conflict using CP-SAT assumptions.
+3. **Solver: Google OR-Tools CP-SAT** through the `Google.OrTools` NuGet package. Each run has a time limit and reports whether its result is optimal or only feasible. When the hard constraints cannot all be met, report which ones conflict using CP-SAT assumptions (`OnCall.Solver.InfeasibilityExplainer`):
+   - A cost-free model puts each rule the administrator entered behind its own switch: coverage needed for a facility-day, a Must date, a Forbidden date, a Cannot facility, a day the provider is inactive.
+   - CP-SAT reports a set of rules that can't all hold, and deleting rules one at a time shrinks it to the minimum.
+   - That conflict's rules are then set aside and the search repeats, up to 5 conflicts, so the administrator sees every independent problem at once.
+   - The structural rules (one provider per facility-day, one facility per provider-day) are always on and are shown as a standing note.
 4. **Pinned assignments.** The administrator can pin cells of a draft and re-solve the rest. To the solver, a pin is just another hard constraint.
 5. **History is input.** A run for month M loads earlier months as fixed facts. It uses actual coverage where recorded and the published schedule otherwise. The rolling weekend window, the back-to-back weekend check and holiday balancing use this history, and so do weekends that span two months.
 6. **Ad hoc rules are a fixed set of rule types**, each stored with JSON parameters. Each type has one Evaluator function and one solver encoding. New types are added in code. A first set of types:

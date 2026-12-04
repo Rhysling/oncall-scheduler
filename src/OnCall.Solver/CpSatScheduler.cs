@@ -5,7 +5,7 @@ using OnCall.Domain.Scoring;
 
 namespace OnCall.Solver;
 
-public sealed record SolverOptions(double TimeLimitSeconds = 30, int Workers = 8);
+public sealed record SolverOptions(double TimeLimitSeconds = 30, int Workers = 8, bool ExplainInfeasibility = true);
 
 public enum SolveStatus
 {
@@ -27,7 +27,11 @@ public sealed record SolveResult(
     long? ObjectiveValue,
     long? BestBound,
     TimeSpan WallTime,
-    IReadOnlyList<string> Errors);
+    IReadOnlyList<string> Errors)
+{
+    /// <summary>When <see cref="Status"/> is Infeasible: minimal sets of hard rules that cannot all hold.</summary>
+    public IReadOnlyList<Conflict> Conflicts { get; init; } = [];
+}
 
 /// <summary>Builds a CP-SAT model for one month from a <see cref="ScheduleProblem"/> and solves it.</summary>
 public static class CpSatScheduler
@@ -136,6 +140,13 @@ public static class CpSatScheduler
             CpSolverStatus.ModelInvalid => SolveStatus.Invalid,
             _ => SolveStatus.Unknown,
         };
+        if (mapped == SolveStatus.Infeasible && options.ExplainInfeasibility)
+        {
+            sw.Start(); // include the explanation time
+            var conflicts = InfeasibilityExplainer.Explain(problem);
+            sw.Stop();
+            return new SolveResult(mapped, [], null, null, sw.Elapsed, []) { Conflicts = conflicts };
+        }
         if (mapped is not (SolveStatus.Optimal or SolveStatus.Feasible))
             return new SolveResult(mapped, [], null, null, sw.Elapsed,
                 mapped == SolveStatus.Invalid ? [model.Validate()] : []);
