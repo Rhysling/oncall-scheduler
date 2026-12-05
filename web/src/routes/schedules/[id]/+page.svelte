@@ -2,7 +2,7 @@
 	import { goto, invalidate } from '$app/navigation';
 	import { api, call, messageOf, type ScheduleDetail, type SolveOutcome } from '#lib/api/client.ts';
 	import SolveOutcomeView from '#lib/components/SolveOutcomeView.svelte';
-	import { ruleLabel, showsOnCell } from '#lib/rules.ts';
+	import { ruleLabel } from '#lib/rules.ts';
 	import {
 		dayLabel,
 		formatYearMonth,
@@ -71,7 +71,7 @@
 	const cellCosts = $derived.by(() => {
 		const map = new Map<string, { total: number; lines: string[] }>();
 		for (const c of detail.evaluation.costs) {
-			if (!c.date || !showsOnCell(c.rule)) continue;
+			if (!c.date) continue;
 			const facilityId = c.facilityId ?? workingAt.get(`${c.providerId}|${c.date}`);
 			if (facilityId == null) continue;
 			const key = `${facilityId}|${c.date}`;
@@ -353,8 +353,14 @@
 													{slot.pinned ? 'Pinned' : 'Pin'}
 												</button>
 											{/if}
-											{#if cost}
-												<span class="cost" title={cost.lines.join('\n')}>{cost.total}</span>
+											{#if cost && cost.total !== 0}
+												<span
+													class="cost"
+													class:credit={cost.total < 0}
+													title={cost.lines.join('\n')}
+												>
+													{cost.total}
+												</span>
 											{/if}
 										</div>
 										{#if showBackups && slot}
@@ -581,6 +587,12 @@
 		border-radius: 999px;
 		padding: 0 0.4rem;
 		cursor: help;
+	}
+
+	/* A preferred facility earns a credit: shown in green, below 0. */
+	.cost.credit {
+		color: var(--ok);
+		background: var(--ok-soft);
 	}
 
 	aside {

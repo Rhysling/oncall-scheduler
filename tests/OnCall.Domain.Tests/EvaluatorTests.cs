@@ -23,7 +23,7 @@ public class EvaluatorTests
         Providers = [new(1, "Alpha", "ALP"), new(2, "Bravo", "BRA")],
         Facilities = [new(10, "North", "NOR")],
         DatePreferences = datePrefs ?? [],
-        FacilityPreferences = facilityPrefs ?? new() { [(1, 10)] = 5, [(2, 10)] = 5 },
+        FacilityPreferences = facilityPrefs ?? [],
         NoCoverageNeeded = noCoverage ?? [],
         Weights = PreferencesOnly,
     };
@@ -35,7 +35,7 @@ public class EvaluatorTests
     private static IEnumerable<string> RulesOf(EvaluationResult r) => r.Violations.Select(v => v.Rule);
 
     [Fact]
-    public void Complete_schedule_with_top_preferences_costs_nothing()
+    public void Complete_schedule_with_default_preferences_costs_nothing()
     {
         var p = Problem();
         var r = Evaluator.Evaluate(p, AllAlpha(p));
@@ -109,7 +109,7 @@ public class EvaluatorTests
                 [(1, Feb1)] = DatePreference.AvoidStrongly,           // Alpha works it → 2 × 10 = 20
                 [(2, Feb1.AddDays(1))] = DatePreference.Prefer,       // Bravo doesn't get it → 1 × 10 = 10
             },
-            facilityPrefs: new() { [(1, 10)] = 3, [(2, 10)] = 5 }); // Alpha at pref 3 → (5 − 3) × 3 = 6 per day
+            facilityPrefs: new() { [(1, 10)] = 1, [(2, 10)] = 5 }); // Alpha at pref 1 → (3 − 1) × 3 = 6 per day
 
         var r = Evaluator.Evaluate(p, AllAlpha(p));
         Assert.True(r.IsFeasible);
@@ -117,6 +117,21 @@ public class EvaluatorTests
         Assert.Equal(10, r.CostByRule[Rules.MissedPreferredDate]);
         Assert.Equal(28 * 6, r.CostByRule[Rules.FacilityPreference]);
         Assert.Equal(20 + 10 + 28 * 6, r.TotalCost);
+    }
+
+    [Fact]
+    public void Facility_preferences_are_scored_from_the_default()
+    {
+        // Weight 3: pref 3 → 0, pref 5 → (3 − 5) × 3 = −6 per day (a credit), pref 2 → +3 per day.
+        Assert.Equal(0, Evaluator.Evaluate(Problem(facilityPrefs: new() { [(1, 10)] = 3 }), AllAlpha(Problem())).TotalCost);
+
+        var top = Problem(facilityPrefs: new() { [(1, 10)] = 5 });
+        var r = Evaluator.Evaluate(top, AllAlpha(top));
+        Assert.Equal(-28 * 6, r.CostByRule[Rules.FacilityPreference]);
+        Assert.All(r.Costs, c => Assert.Equal(-6, c.Cost));
+
+        var low = Problem(facilityPrefs: new() { [(1, 10)] = 2 });
+        Assert.Equal(28 * 3, Evaluator.Evaluate(low, AllAlpha(low)).TotalCost);
     }
 
     [Fact]

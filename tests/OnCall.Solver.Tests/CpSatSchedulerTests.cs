@@ -66,7 +66,7 @@ public class CpSatSchedulerTests
         };
         var result = CpSatScheduler.Solve(problem, Options);
         Assert.Equal(SolveStatus.Optimal, result.Status);
-        Assert.Equal(0, result.ObjectiveValue);
+        Assert.Equal(56 * -6, result.ObjectiveValue); // every assignment at pref 5: a credit of (3 − 5) × 3
         Assert.All(result.Assignments, a => Assert.Equal(a.ProviderId == 1 ? 10 : 11, a.FacilityId));
     }
 
@@ -120,7 +120,7 @@ public class CpSatSchedulerTests
     public void Splits_days_evenly_between_equal_providers()
     {
         var result = CpSatScheduler.Solve(TwoProviders(), Options);
-        Assert.Equal(0, result.ObjectiveValue);
+        Assert.Equal(28 * -6, result.ObjectiveValue); // only the pref-5 facility credit: nothing else costs
         Assert.Equal(14, result.Assignments.Count(a => a.ProviderId == 1));
         Assert.Equal(6, result.Assignments.Count(a => a.ProviderId == 1 && CalendarRules.IsWeekend(a.Date)));
     }

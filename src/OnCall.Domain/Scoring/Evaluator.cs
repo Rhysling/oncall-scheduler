@@ -118,9 +118,9 @@ public static class Evaluator
                 violations.Add(new(Rules.CannotFacility, $"{P(a.ProviderId)} is assigned to {F(a.FacilityId)} on {a.Date:yyyy-MM-dd}, which they cannot cover."));
 
             var facilityCost = CostModel.FacilityPreferenceCost(problem, a.ProviderId, a.FacilityId);
-            if (facilityCost > 0)
+            if (facilityCost != 0)
                 costs.Add(new(Rules.FacilityPreference, a.ProviderId, a.Date, a.FacilityId, facilityCost,
-                    $"{P(a.ProviderId)} at {F(a.FacilityId)} on {a.Date:yyyy-MM-dd} (facility preference {problem.FacilityPreferenceOf(a.ProviderId, a.FacilityId)} of {FacilityPreference.Highest})."));
+                    $"{P(a.ProviderId)} at {F(a.FacilityId)} on {a.Date:yyyy-MM-dd} (facility preference {problem.FacilityPreferenceOf(a.ProviderId, a.FacilityId)}; default {FacilityPreference.Default})."));
 
             var avoidedCost = CostModel.AvoidedDateCost(problem, a.ProviderId, a.Date);
             if (avoidedCost > 0)

@@ -19,11 +19,3 @@ const LABELS: Record<string, string> = {
 export function ruleLabel(rule: string): string {
 	return LABELS[rule] ?? rule.replace(/([a-z])([A-Z])/g, '$1 $2');
 }
-
-/**
- * Rules whose cost is shown on the grid's cells. Facility preference costs are left out: at the default
- * preference every assignment carries the same cost, so a badge on every cell would say nothing.
- */
-export function showsOnCell(rule: string): boolean {
-	return rule !== 'FacilityPreference';
-}
