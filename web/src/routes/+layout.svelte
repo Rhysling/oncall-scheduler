@@ -11,7 +11,8 @@
 		{ href: '/schedules', label: 'Schedules' },
 		{ href: '/providers', label: 'Providers' },
 		{ href: '/facilities', label: 'Facilities' },
-		{ href: '/holidays', label: 'Holidays' }
+		{ href: '/holidays', label: 'Holidays' },
+		{ href: '/preferences/dates', label: 'Preferences', section: '/preferences' }
 	];
 
 	// A call that gets 401 means the session expired: back to sign-in, then return here.
@@ -37,7 +38,9 @@
 			{#each links as link (link.href)}
 				<a
 					href={link.href}
-					aria-current={page.url.pathname.startsWith(link.href) ? 'page' : undefined}
+					aria-current={page.url.pathname.startsWith(link.section ?? link.href)
+						? 'page'
+						: undefined}
 				>
 					{link.label}
 				</a>

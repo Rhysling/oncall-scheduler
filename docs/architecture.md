@@ -34,7 +34,7 @@ The two scales share a hard bottom. Only the date scale has a hard top.
 | Facility preference (provider × facility) | Meaning | Solver treatment |
 |---|---|---|
 | `Cannot` (0) | Never assign here | Hard: no assignment |
-| 1 … 5 | Low … high preference (default 3) | Soft: weighted term; never forces |
+| 1 … 5 | Low … high preference (default 3) | Soft: (3 − pref) × weight per assignment, so 3 costs 0, below 3 costs and above 3 earns a credit; never forces |
 
 If only one facility is eligible for a provider, that provider is effectively "forced" there. This needs no special rule: it follows from the hard constraints. The exact soft ranges and their objective weights can be tuned later. They are stored as integers so the solver gets integer coefficients.
 
@@ -117,11 +117,11 @@ oncall-scheduler/
     - **API client:** `openapi-fetch`, typed by `openapi-typescript` from the API's OpenAPI document. `openapi.json` and the generated `schema.d.ts` are committed, so building the UI doesn't need the API running.
     - **Development:** Vite proxies `/api` to the API, so the browser sees one origin and the SameSite=Strict cookie works as in production.
     - **Session:** the root layout loads `/api/auth/me` and sends signed-out users to `/login?next=…`. Page loads wait for that check. A 401 from any other call (an expired session) also goes to sign-in.
-    - **Screens so far:** sign-in; schedules for a month (generate, solver runs); one schedule (day × facility grid with provider, pin and backup per slot; score with plain-language breakdown, hard-rule violations and backup warnings; per-provider days, weekend days and holidays; re-solve, copy, rename, publish, delete; audit trail with a reason for changes to a published schedule); providers with FTE periods; facilities with open dates and days without coverage; holidays.
-    - **Still to build:** date and facility preferences, custom rules, history import, scoring weights and history start date.
+    - **Screens so far:** sign-in; schedules for a month (generate, solver runs); one schedule (day × facility grid with provider, pin and backup per slot; score with plain-language breakdown, hard-rule violations and backup warnings; per-provider days, weekend days and holidays; re-solve, copy, rename, publish, delete; audit trail with a reason for changes to a published schedule); providers with FTE periods; facilities with open dates and days without coverage; holidays; preferences (date preferences as a day × provider month grid that shows weekly-rule values for dates with no entry, plus a date-range form for vacations; facility preferences as a provider × facility matrix with a count of who can work at each facility).
+    - **Still to build:** custom rules, history import, scoring weights and history start date.
     - **Code fields** upper-case letters as they are typed (`CodeInput`).
     - **Codes** appear on the Providers and Facilities pages, in the schedule grid's column headers, and in the "(at …)" hint in a slot's provider list.
-    - **Grid cost badges** leave out facility-preference costs. At the default preference every assignment costs the same, so they'd mark every cell.
+    - **Grid cost badges** sum a cell's costs; a net credit (a preferred facility) shows in green.
 
 ## 5. Solver model sketch
 
@@ -150,7 +150,7 @@ Balancing (implemented in `OnCall.Domain.Scoring.Balancing`, shared by the Evalu
 - **Share formula:** `share_p = total × w_p / Σw`, where `w_p` = Σ over matching days in the window of the provider's FTE % that day. This covers part-time providers, FTE changes, and providers who join or leave partway through. Shares are rounded to tenths of a day and stored as integers.
 - **Cost per rule** = weight × (Σ_p |10·count_p − share_p| + max_p of the same), in tenths of a day. The solver models each |…| and the max exactly, so its objective equals the Evaluator's score even for non-optimal solutions.
 - **Windows** end with the month being scheduled, and never start before history does (`HistoryStartsOn`, otherwise inferred from the earliest history assignment). This means months before record-keeping began don't count as months in which nobody worked.
-- **Default weights (per tenth of a day):** month total 1, rolling 3-month total 4, rolling 3-month weekend days 3, rolling 12-month holidays 3. Date preferences cost 10 per level, facility preferences 3 per level.
+- **Default weights (per tenth of a day):** month total 1, rolling 3-month total 4, rolling 3-month weekend days 3, rolling 12-month holidays 3. Date preferences cost 10 per level, facility preferences 3 per level away from the default (3), a credit above it. Every slot that needs coverage gets exactly one provider, so scoring from the default rather than from 5 only shifts the total by a constant and picks the same schedule; it makes a month with no facility preferences score 0 for that rule.
 
 ## 6. Resolved questions (2026-12-04)
 
