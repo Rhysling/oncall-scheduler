@@ -86,6 +86,7 @@ after 10 s (`wait`: 60 s). Screenshots land in `$RUN/shots/<name>.png` (on this 
 | `nav <path>` | go to a page and wait for the network to go quiet |
 | `wait <target>` | wait until the target exists |
 | `click <target>` / `check <target>` | click / tick, then wait for the requests it starts |
+| `upload <target> <file path>` | set a file input to a local file (e.g. a CSV on /history), then wait for the requests it starts |
 | `select <target> <value>` | choose an option by value or label, then wait for the save |
 | `fill <target> <value>` | type into an input (dates as `yyyy-mm-dd`) |
 | `value <target>` | the shown text of a select, or an input's value |

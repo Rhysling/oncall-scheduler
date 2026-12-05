@@ -127,6 +127,11 @@ const commands = {
 		const [target, value] = split(rest);
 		return (await (await find(target)).fill(value), 'ok');
 	},
+	// A file for an <input type=file>: upload "label=CSV file" C:/path/history.csv
+	upload: async (rest) => {
+		const [target, path] = split(rest);
+		return (await (await find(target)).setInputFiles(path), await settle(), 'ok');
+	},
 	select: async (rest) => {
 		const [target, value] = split(rest);
 		return (await (await find(target)).selectOption(value), await settle(), 'ok');
