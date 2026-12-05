@@ -25,7 +25,7 @@ public class BalancingTests
     private static BalanceRule Rule(ScheduleProblem p, string name) => Balancing.ActiveRules(p).Single(r => r.Name == name);
 
     private static Dictionary<int, BalanceTarget> Targets(ScheduleProblem p, string rule) =>
-        Balancing.Targets(p, Rule(p, rule)).ToDictionary(t => t.ProviderId);
+        Balancing.Targets(p, Rule(p, rule), []).ToDictionary(t => t.ProviderId);
 
     /// <summary>Alpha on odd dates, Bravo on even dates: 14 days each, 6 weekend days each.</summary>
     private static List<Assignment> Alternating(ScheduleProblem p) =>

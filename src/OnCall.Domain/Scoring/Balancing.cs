@@ -36,6 +36,10 @@ public sealed record BalanceRow(int ProviderId, int Count, int TargetTenths, int
 /// the provider's FTE % over the matching days. That one formula handles part-time, FTE changes, and providers
 /// joining or leaving. Shares are kept in tenths of a day so they stay integers.
 ///
+/// No-balancing providers (NBTPs) are left out: they have no share, their history doesn't count, and the slots
+/// they cover this month are taken out of the total. The solver places them first, so by the time it balances
+/// the rest, that total is fixed again.
+///
 /// Cost of a rule = weight × (sum of all providers' deviations + the largest deviation), in tenths of a day.
 /// </summary>
 public static class Balancing
@@ -63,8 +67,12 @@ public static class Balancing
         _ => throw new ArgumentOutOfRangeException(nameof(filter)),
     };
 
-    /// <summary>Fixed history counts and fair shares for each provider. Empty when nobody is active in the window.</summary>
-    public static IReadOnlyList<BalanceTarget> Targets(ScheduleProblem problem, BalanceRule rule)
+    /// <summary>
+    /// Fixed history counts and fair shares for each balanced provider (no-balancing providers are left out).
+    /// Empty when no balanced provider is active in the window. <paramref name="currentMonth"/> is the month's
+    /// schedule, read only for the slots no-balancing providers cover: those are taken out of the total to share.
+    /// </summary>
+    public static IReadOnlyList<BalanceTarget> Targets(ScheduleProblem problem, BalanceRule rule, IEnumerable<Assignment> currentMonth)
     {
         var start = rule.WindowStart(problem);
         var windowDays = Enumerable.Range(0, problem.LastDay.DayNumber - start.DayNumber + 1)
@@ -72,10 +80,12 @@ public static class Balancing
             .Where(d => Matches(problem, rule.Filter, d))
             .ToList();
 
-        var fteDays = problem.Providers.ToDictionary(p => p.Id, p => (long)windowDays.Sum(d => problem.FteOn(p.Id, d)));
+        var balanced = problem.BalancedProviders.ToList();
+        var fteDays = balanced.ToDictionary(p => p.Id, p => (long)windowDays.Sum(d => problem.FteOn(p.Id, d)));
         var totalFteDays = fteDays.Values.Sum();
         if (totalFteDays == 0) return [];
 
+        // History by no-balancing providers (and by providers no longer loaded) is not counted.
         var history = problem.History
             .Where(a => a.Date >= start && a.Date < problem.FirstDay && Matches(problem, rule.Filter, a.Date))
             .GroupBy(a => a.ProviderId)
@@ -84,10 +94,16 @@ public static class Balancing
         var currentToFill = problem.Days
             .Where(d => Matches(problem, rule.Filter, d))
             .Sum(d => problem.Facilities.Count(f => problem.RequiresCoverage(f.Id, d)));
+        var coveredByNoBalancing = currentMonth
+            .Where(a => problem.IsNoBalancing(a.ProviderId) && problem.IsInMonth(a.Date)
+                        && Matches(problem, rule.Filter, a.Date) && problem.RequiresCoverage(a.FacilityId, a.Date))
+            .Select(a => (a.FacilityId, a.Date))
+            .Distinct()
+            .Count();
 
-        long total = problem.Providers.Sum(p => history.GetValueOrDefault(p.Id)) + currentToFill;
+        long total = balanced.Sum(p => history.GetValueOrDefault(p.Id)) + currentToFill - coveredByNoBalancing;
 
-        return problem.Providers.Select(p => new BalanceTarget(
+        return balanced.Select(p => new BalanceTarget(
                 p.Id,
                 history.GetValueOrDefault(p.Id),
                 // round(Scale × total × fteDays / totalFteDays), half away from zero, in integer arithmetic
@@ -98,12 +114,13 @@ public static class Balancing
     /// <summary>Each provider's count (history + current-month assignments on matching days) against their share.</summary>
     public static IReadOnlyList<BalanceRow> Measure(ScheduleProblem problem, BalanceRule rule, IEnumerable<Assignment> currentMonth)
     {
-        var current = currentMonth
+        var schedule = currentMonth as IReadOnlyCollection<Assignment> ?? currentMonth.ToList();
+        var current = schedule
             .Where(a => problem.IsInMonth(a.Date) && Matches(problem, rule.Filter, a.Date))
             .GroupBy(a => a.ProviderId)
             .ToDictionary(g => g.Key, g => g.Count());
 
-        return Targets(problem, rule).Select(t =>
+        return Targets(problem, rule, schedule).Select(t =>
         {
             var count = t.HistoryCount + current.GetValueOrDefault(t.ProviderId);
             return new BalanceRow(t.ProviderId, count, t.TargetTenths, Math.Abs(Scale * count - t.TargetTenths));

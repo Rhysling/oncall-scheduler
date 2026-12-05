@@ -674,7 +674,7 @@ export interface components {
             description: string;
         };
         /** @enum {unknown} */
-        ConflictKind: "CoverageNeeded" | "Must" | "Forbidden" | "CannotFacility" | "Inactive" | "KeepApart" | "Requires" | "ConsecutiveDays" | "MonthlyLimit" | "Pinned";
+        ConflictKind: "CoverageNeeded" | "Must" | "Forbidden" | "CannotFacility" | "Inactive" | "KeepApart" | "Requires" | "ConsecutiveDays" | "MonthlyLimit" | "Pinned" | "NoBalancing";
         CostItem: {
             rule: string;
             /** Format: int32 */
@@ -810,6 +810,8 @@ export interface components {
             name: string;
             code: string;
             notes: null | string;
+            /** @default false */
+            noBalancing: boolean;
         };
         ProviderRow: {
             /** Format: int32 */
@@ -817,6 +819,8 @@ export interface components {
             name: string;
             code: string;
             notes: null | string;
+            /** @default false */
+            noBalancing: boolean;
         };
         ResolveRequest: {
             /** Format: double */

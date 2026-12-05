@@ -56,8 +56,8 @@ public sealed class ScheduleProblem
     public ScoringWeights Weights { get; init; } = ScoringWeights.Default;
 
     /// <summary>
-    /// Assignments the solver must keep (pinned slots of a draft being re-solved). A solver input only: the
-    /// Evaluator does not score pins.
+    /// Assignments the solver must keep (pinned slots of a draft being re-solved). The Evaluator does not score
+    /// pins, but reads them for one rule: a pinned no-balancing provider's slot is allowed (<see cref="IsNoBalancingAllowed"/>).
     /// </summary>
     public IReadOnlyList<Assignment> Pins { get; init; } = [];
 
@@ -148,11 +148,74 @@ public sealed class ScheduleProblem
 
     public bool RequiresCoverage(int facilityId, DateOnly date) => !NoCoverageNeeded.Contains((facilityId, date));
 
-    /// <summary>Hard eligibility: active on the date, not Forbidden on the date, and not Cannot at the facility.</summary>
+    /// <summary>
+    /// Hard eligibility: active on the date, not Forbidden on the date, and not Cannot at the facility. A no-balancing
+    /// provider must also pass <see cref="IsNoBalancingAllowed"/>.
+    /// </summary>
     public bool IsEligible(int providerId, int facilityId, DateOnly date) =>
         IsActive(providerId, date)
         && DatePreferenceOf(providerId, date) != DatePreference.Forbidden
-        && FacilityPreferenceOf(providerId, facilityId) != FacilityPreference.Cannot;
+        && FacilityPreferenceOf(providerId, facilityId) != FacilityPreference.Cannot
+        && IsNoBalancingAllowed(providerId, facilityId, date);
+
+    private HashSet<(int ProviderId, int FacilityId, DateOnly Date)>? _pinned;
+
+    public bool IsPinned(int providerId, int facilityId, DateOnly date)
+    {
+        _pinned ??= Pins.Select(p => (p.ProviderId, p.FacilityId, p.Date)).ToHashSet();
+        return _pinned.Contains((providerId, facilityId, date));
+    }
+
+    /// <summary>
+    /// The no-balancing rule for one slot (true for balanced providers). A no-balancing provider may cover an
+    /// <see cref="IsAffirmative"/> slot, or a slot they are pinned to, whatever the date preference, as long as
+    /// the facility preference is not negative (2, 1 or Cannot). Placing them by hand pins the slot, so a hand
+    /// edit turns the slot into a requirement. A Forbidden date remains a separate hard rule.
+    /// </summary>
+    public bool IsNoBalancingAllowed(int providerId, int facilityId, DateOnly date) =>
+        !IsNoBalancing(providerId)
+        || IsAffirmative(providerId, facilityId, date)
+        || (IsPinned(providerId, facilityId, date) && FacilityPreferenceOf(providerId, facilityId) >= FacilityPreference.Default);
+
+    private HashSet<int>? _noBalancing;
+
+    /// <summary>True for a no-balancing provider (NBTP): see <see cref="Provider.NoBalancing"/>.</summary>
+    public bool IsNoBalancing(int providerId)
+    {
+        _noBalancing ??= Providers.Where(p => p.NoBalancing).Select(p => p.Id).ToHashSet();
+        return _noBalancing.Contains(providerId);
+    }
+
+    /// <summary>Providers that balancing rules apply to: everyone except no-balancing providers.</summary>
+    public IEnumerable<Provider> BalancedProviders => Providers.Where(p => !p.NoBalancing);
+
+    /// <summary>
+    /// A rule gives the slot a negative preference: the date is Avoid, Avoid strongly or Forbidden, or the facility
+    /// is below the default (2, 1 or Cannot). Date preferences include day-of-week rules.
+    /// </summary>
+    public bool IsNegative(int providerId, int facilityId, DateOnly date) =>
+        DatePreferenceOf(providerId, date) < DatePreference.Neutral
+        || FacilityPreferenceOf(providerId, facilityId) < FacilityPreference.Default;
+
+    /// <summary>
+    /// How strongly the provider wants the slot: the date preference above neutral (Prefer 1, Prefer strongly or
+    /// Must 2) plus the facility preference above the default (4 → 1, 5 → 2). 0 when nothing is affirmative, or
+    /// when anything is negative (<see cref="IsNegative"/>).
+    /// </summary>
+    public int AffirmativeStrength(int providerId, int facilityId, DateOnly date)
+    {
+        if (IsNegative(providerId, facilityId, date)) return 0;
+        var datePart = Math.Min(DatePreferenceOf(providerId, date), DatePreference.PreferStrongly);
+        var facilityPart = FacilityPreferenceOf(providerId, facilityId) - FacilityPreference.Default;
+        return Math.Max(0, datePart) + Math.Max(0, facilityPart);
+    }
+
+    /// <summary>
+    /// A slot a no-balancing provider may cover: no rule gives it a negative preference, and the date (Prefer,
+    /// Prefer strongly, Must) or the facility (4–5) gives it an affirmative one. Either is enough.
+    /// </summary>
+    public bool IsAffirmative(int providerId, int facilityId, DateOnly date) =>
+        AffirmativeStrength(providerId, facilityId, date) > 0;
 
     /// <summary>Input errors (bad values, unknown ids). Empty when the problem is well formed.</summary>
     public IReadOnlyList<string> Validate()

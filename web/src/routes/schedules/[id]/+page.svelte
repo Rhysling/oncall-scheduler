@@ -92,7 +92,17 @@
 	/** Days, weekend days and holidays per provider this month. */
 	const tally = $derived.by(() => {
 		const rows = new Map(
-			data.providers.map((p) => [p.id, { name: p.name, days: 0, weekend: 0, holidays: 0, cost: 0 }])
+			data.providers.map((p) => [
+				p.id,
+				{
+					name: p.name,
+					noBalancing: p.noBalancing ?? false,
+					days: 0,
+					weekend: 0,
+					holidays: 0,
+					cost: 0
+				}
+			])
 		);
 		for (const s of detail.slots) {
 			const row = rows.get(s.providerId);
@@ -434,7 +444,10 @@
 				<tbody>
 					{#each tally as row (row.name)}
 						<tr>
-							<td>{row.name}</td>
+							<td>
+								{row.name}{#if row.noBalancing}{' '}
+									<span class="muted" title="No balancing: left out of fair shares">(NB)</span>{/if}
+							</td>
 							<td class="num">{row.days}</td>
 							<td class="num">{row.weekend}</td>
 							<td class="num">{row.holidays}</td>
@@ -443,7 +456,10 @@
 					{/each}
 				</tbody>
 			</table>
-			<p class="muted small">Weekend days are Friday to Sunday.</p>
+			<p class="muted small">
+				Weekend days are Friday to Sunday. (NB) marks a no-balancing provider: placed first on the
+				slots they prefer, and left out of fair shares.
+			</p>
 		</section>
 
 		{#if detail.evaluation.costs.length > 0}

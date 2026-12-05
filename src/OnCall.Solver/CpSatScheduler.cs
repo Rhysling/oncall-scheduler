@@ -33,9 +33,22 @@ public sealed record SolveResult(
     public IReadOnlyList<Conflict> Conflicts { get; init; } = [];
 }
 
-/// <summary>Builds a CP-SAT model for one month from a <see cref="ScheduleProblem"/> and solves it.</summary>
+/// <summary>
+/// Builds a CP-SAT model for one month from a <see cref="ScheduleProblem"/> and solves it.
+///
+/// With no-balancing providers (NBTPs) the solve has two stages. Stage 1 places the NBTPs: it fills as many of
+/// their affirmative slots as it can (stronger preferences first) while every hard rule for everyone still holds.
+/// Stage 2 fixes those slots and optimizes the rest with the usual objective, which then equals the Evaluator.
+/// Without NBTPs only stage 2 runs.
+/// </summary>
 public static partial class CpSatScheduler
 {
+    private sealed record Built(
+        CpModel Model,
+        Dictionary<(int P, int F, DateOnly D), BoolVar> X,
+        ILookup<(int, DateOnly), BoolVar> ByProviderDay,
+        LinearExprBuilder Objective);
+
     public static SolveResult Solve(ScheduleProblem problem, SolverOptions? options = null)
     {
         options ??= new SolverOptions();
@@ -43,10 +56,106 @@ public static partial class CpSatScheduler
         if (errors.Count > 0)
             return new SolveResult(SolveStatus.Invalid, [], null, null, TimeSpan.Zero, errors);
 
+        var sw = Stopwatch.StartNew();
+        IReadOnlyList<Assignment>? placed = null;
+        var placedProvenBest = true;
+        if (problem.Providers.Any(p => p.NoBalancing))
+        {
+            var stage1 = PlaceNoBalancingProviders(problem, options.TimeLimitSeconds, options.Workers);
+            if (stage1.Status is not (CpSolverStatus.Optimal or CpSolverStatus.Feasible))
+                return Failed(problem, options, Map(stage1.Status), sw, stage1.Error);
+            placed = stage1.Placed;
+            placedProvenBest = stage1.Status == CpSolverStatus.Optimal;
+        }
+
+        var built = Build(problem, placed ?? [], scored: true);
+        var model = built.Model;
+        if (placed is not null)
+        {
+            var keep = placed.Select(a => (a.ProviderId, a.FacilityId, a.Date)).ToHashSet();
+            foreach (var ((p, f, d), v) in built.X)
+                if (problem.IsNoBalancing(p)) model.Add(v == (keep.Contains((p, f, d)) ? 1 : 0));
+        }
+        model.Minimize(built.Objective);
+
+        var remaining = Math.Max(1, options.TimeLimitSeconds - sw.Elapsed.TotalSeconds);
+        var solver = new CpSolver
+        {
+            StringParameters = $"max_time_in_seconds:{remaining} num_workers:{options.Workers}",
+        };
+        var status = Map(solver.Solve(model));
+        if (status == SolveStatus.Optimal && !placedProvenBest) status = SolveStatus.Feasible; // stage 1 ran out of time
+        if (status is not (SolveStatus.Optimal or SolveStatus.Feasible))
+            return Failed(problem, options, status, sw, status == SolveStatus.Invalid ? model.Validate() : null);
+        sw.Stop();
+
+        var assignments = built.X.Where(kv => solver.BooleanValue(kv.Value))
+            .Select(kv => new Assignment(kv.Key.F, kv.Key.D, kv.Key.P))
+            .OrderBy(a => a.Date).ThenBy(a => a.FacilityId)
+            .ToList();
+
+        return new SolveResult(status, assignments,
+            (long)Math.Round(solver.ObjectiveValue), (long)Math.Round(solver.BestObjectiveBound), sw.Elapsed, []);
+    }
+
+    private static SolveStatus Map(CpSolverStatus status) => status switch
+    {
+        CpSolverStatus.Optimal => SolveStatus.Optimal,
+        CpSolverStatus.Feasible => SolveStatus.Feasible,
+        CpSolverStatus.Infeasible => SolveStatus.Infeasible,
+        CpSolverStatus.ModelInvalid => SolveStatus.Invalid,
+        _ => SolveStatus.Unknown,
+    };
+
+    private static SolveResult Failed(ScheduleProblem problem, SolverOptions options, SolveStatus status, Stopwatch sw, string? error)
+    {
+        if (status == SolveStatus.Infeasible && options.ExplainInfeasibility)
+        {
+            var conflicts = InfeasibilityExplainer.Explain(problem); // included in the wall time
+            return new SolveResult(status, [], null, null, sw.Elapsed, []) { Conflicts = conflicts };
+        }
+        return new SolveResult(status, [], null, null, sw.Elapsed, error is null ? [] : [error]);
+    }
+
+    /// <summary>
+    /// Stage 1: the hard model only, maximizing the no-balancing providers' slots. Each slot is worth a large
+    /// constant plus its <see cref="ScheduleProblem.AffirmativeStrength"/>, the constant being larger than all
+    /// strengths together: the most slots first, then the strongest preferences among equally many.
+    /// </summary>
+    private static (CpSolverStatus Status, IReadOnlyList<Assignment> Placed, string? Error) PlaceNoBalancingProviders(
+        ScheduleProblem problem, double timeLimitSeconds, int workers)
+    {
+        var built = Build(problem, [], scored: false);
+        var slots = built.X.Where(kv => problem.IsNoBalancing(kv.Key.P)).ToList();
+        var maxStrength = 2 * DatePreference.PreferStrongly + FacilityPreference.Highest; // comfortably above any one slot
+        long slotWeight = (long)maxStrength * slots.Count + 1;
+        var objective = LinearExpr.NewBuilder();
+        foreach (var ((p, f, d), v) in slots)
+            objective.AddTerm(v, slotWeight + problem.AffirmativeStrength(p, f, d));
+        built.Model.Maximize(objective);
+
+        var solver = new CpSolver { StringParameters = $"max_time_in_seconds:{timeLimitSeconds} num_workers:{workers}" };
+        var status = solver.Solve(built.Model);
+        if (status is not (CpSolverStatus.Optimal or CpSolverStatus.Feasible))
+            return (status, [], status == CpSolverStatus.ModelInvalid ? built.Model.Validate() : null);
+        var placed = slots.Where(kv => solver.BooleanValue(kv.Value))
+            .Select(kv => new Assignment(kv.Key.F, kv.Key.D, kv.Key.P))
+            .ToList();
+        return (status, placed, null);
+    }
+
+    /// <summary>
+    /// The model: assignment variables and every hard rule. When <paramref name="scored"/>, also the objective (the
+    /// same per-term costs the Evaluator uses); <paramref name="placed"/> are the no-balancing providers' slots,
+    /// which balancing takes out of the total to share.
+    /// </summary>
+    private static Built Build(ScheduleProblem problem, IReadOnlyList<Assignment> placed, bool scored)
+    {
         var model = new CpModel();
         var days = problem.Days.ToList();
 
-        // x[p,f,d] exists only where the assignment is allowed: coverage needed, not Forbidden, not Cannot.
+        // x[p,f,d] exists only where the assignment is allowed: coverage needed, not Forbidden, not Cannot, and for
+        // a no-balancing provider an affirmative or pinned slot.
         var x = new Dictionary<(int P, int F, DateOnly D), BoolVar>();
         foreach (var p in problem.Providers)
         foreach (var f in problem.Facilities)
@@ -82,8 +191,15 @@ public static partial class CpSatScheduler
             else model.AddBoolOr([]);
         }
 
-        // Objective: the same per-term costs the Evaluator uses (CostModel).
         var objective = LinearExpr.NewBuilder();
+        if (!scored)
+        {
+            // Hard ad hoc rules only; soft terms go to an objective nobody reads.
+            AddAdHocRules(problem, model, byProviderDay, objective);
+            return new Built(model, x, byProviderDay, objective);
+        }
+
+        // Objective: the same per-term costs the Evaluator uses (CostModel).
         foreach (var ((p, f, d), v) in x)
         {
             var cost = CostModel.FacilityPreferenceCost(problem, p, f) + CostModel.AvoidedDateCost(problem, p, d);
@@ -103,7 +219,7 @@ public static partial class CpSatScheduler
         // equals the Evaluator's score for any solution, including non-optimal ones at a time limit.
         foreach (var rule in Balancing.ActiveRules(problem))
         {
-            var targets = Balancing.Targets(problem, rule);
+            var targets = Balancing.Targets(problem, rule, placed);
             if (targets.Count == 0) continue;
             var matchingDays = days.Where(d => Balancing.Matches(problem, rule.Filter, d)).ToList();
             var deviations = new List<IntVar>();
@@ -128,55 +244,26 @@ public static partial class CpSatScheduler
             objective.AddTerm(worst, rule.Weight);
         }
 
-        AddWeekendRules(problem, model, x, byProviderDay, objective);
+        AddWeekendRules(problem, model, x, byProviderDay, objective, placed);
         AddAdHocRules(problem, model, byProviderDay, objective);
-
-        model.Minimize(objective);
-
-        var solver = new CpSolver
-        {
-            StringParameters = $"max_time_in_seconds:{options.TimeLimitSeconds} num_workers:{options.Workers}",
-        };
-        var sw = Stopwatch.StartNew();
-        var status = solver.Solve(model);
-        sw.Stop();
-
-        var mapped = status switch
-        {
-            CpSolverStatus.Optimal => SolveStatus.Optimal,
-            CpSolverStatus.Feasible => SolveStatus.Feasible,
-            CpSolverStatus.Infeasible => SolveStatus.Infeasible,
-            CpSolverStatus.ModelInvalid => SolveStatus.Invalid,
-            _ => SolveStatus.Unknown,
-        };
-        if (mapped == SolveStatus.Infeasible && options.ExplainInfeasibility)
-        {
-            sw.Start(); // include the explanation time
-            var conflicts = InfeasibilityExplainer.Explain(problem);
-            sw.Stop();
-            return new SolveResult(mapped, [], null, null, sw.Elapsed, []) { Conflicts = conflicts };
-        }
-        if (mapped is not (SolveStatus.Optimal or SolveStatus.Feasible))
-            return new SolveResult(mapped, [], null, null, sw.Elapsed,
-                mapped == SolveStatus.Invalid ? [model.Validate()] : []);
-
-        var assignments = x.Where(kv => solver.BooleanValue(kv.Value))
-            .Select(kv => new Assignment(kv.Key.F, kv.Key.D, kv.Key.P))
-            .OrderBy(a => a.Date).ThenBy(a => a.FacilityId)
-            .ToList();
-
-        return new SolveResult(mapped, assignments,
-            (long)Math.Round(solver.ObjectiveValue), (long)Math.Round(solver.BestObjectiveBound), sw.Elapsed, []);
+        return new Built(model, x, byProviderDay, objective);
     }
 
     /// <summary>
     /// Weekend handoffs and back-to-back weekends. Every AND/OR is modeled exactly (not just bounded), so the
     /// objective equals the Evaluator's score for any solution. History days enter as constants.
+    /// No-balancing providers are exempt from both: a handoff to or from one costs nothing, and they have no
+    /// back-to-back cost. Their slots this month are <paramref name="placed"/> (fixed by stage 1).
     /// </summary>
     private static void AddWeekendRules(ScheduleProblem problem, CpModel model,
         Dictionary<(int P, int F, DateOnly D), BoolVar> x, ILookup<(int, DateOnly), BoolVar> byProviderDay,
-        LinearExprBuilder objective)
+        LinearExprBuilder objective, IReadOnlyList<Assignment> placed)
     {
+        var placedSlots = placed.Select(a => (a.FacilityId, a.Date)).ToHashSet();
+        bool CoveredByNoBalancing(int facilityId, DateOnly d) => problem.IsInMonth(d)
+            ? placedSlots.Contains((facilityId, d))
+            : problem.HistoryProviderAt(facilityId, d) is { } p && problem.IsNoBalancing(p);
+
         BoolVar And(ILiteral a, ILiteral b, string name)
         {
             var y = model.NewBoolVar(name);
@@ -192,6 +279,7 @@ public static partial class CpSatScheduler
         {
             foreach (var pair in WeekendRules.HandoffPairs(problem))
             {
+                if (CoveredByNoBalancing(pair.FacilityId, pair.From) || CoveredByNoBalancing(pair.FacilityId, pair.To)) continue;
                 objective.Add(handoffWeight);
                 if (problem.IsInMonth(pair.From))
                 {
@@ -238,7 +326,7 @@ public static partial class CpSatScheduler
             }
 
             foreach (var pair in WeekendRules.BackToBackPairs(problem))
-            foreach (var p in problem.Providers)
+            foreach (var p in problem.BalancedProviders)
             {
                 var (a, b) = (Worked(p.Id, pair.First), Worked(p.Id, pair.Second));
                 if (a.Always && b.Always) objective.Add(backToBackWeight);

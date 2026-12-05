@@ -2,7 +2,8 @@ using OnCall.Domain;
 
 namespace OnCall.Data;
 
-public sealed record ProviderRow(int Id, string Name, string Code, string? Notes);
+/// <param name="NoBalancing">A no-balancing provider (NBTP): see <see cref="Provider.NoBalancing"/>.</param>
+public sealed record ProviderRow(int Id, string Name, string Code, string? Notes, bool NoBalancing = false);
 
 public sealed record FacilityRow(int Id, string Name, string Code, DateOnly? ActiveFrom, DateOnly? ActiveTo, string? Notes)
 {
@@ -22,14 +23,14 @@ public sealed class ReferenceStore(Db db)
     // ---- Providers ----
 
     /// <summary>Adds a provider. The name is required; the code must satisfy <see cref="EntityCode"/>.</summary>
-    public int AddProvider(string name, string code, string? notes = null)
+    public int AddProvider(string name, string code, string? notes = null, bool noBalancing = false)
     {
         (name, code) = (RequireName(name), EntityCode.Normalize(code));
         using var s = db.Open();
         s.Begin();
         RequireUnique(s, "provider", null, name, code);
-        var id = (int)s.Insert("INSERT INTO provider (name, code, notes) VALUES ($name, $code, $notes)",
-            ("$name", name), ("$code", code), ("$notes", notes));
+        var id = (int)s.Insert("INSERT INTO provider (name, code, notes, no_balancing) VALUES ($name, $code, $notes, $nb)",
+            ("$name", name), ("$code", code), ("$notes", notes), ("$nb", noBalancing));
         s.Commit();
         return id;
     }
@@ -40,8 +41,8 @@ public sealed class ReferenceStore(Db db)
         using var s = db.Open();
         s.Begin();
         RequireUnique(s, "provider", p.Id, name, code);
-        RequireOne(s.Execute("UPDATE provider SET name = $name, code = $code, notes = $notes WHERE id = $id",
-            ("$id", p.Id), ("$name", name), ("$code", code), ("$notes", p.Notes)), "provider", p.Id);
+        RequireOne(s.Execute("UPDATE provider SET name = $name, code = $code, notes = $notes, no_balancing = $nb WHERE id = $id",
+            ("$id", p.Id), ("$name", name), ("$code", code), ("$notes", p.Notes), ("$nb", p.NoBalancing)), "provider", p.Id);
         s.Commit();
     }
 
@@ -55,8 +56,8 @@ public sealed class ReferenceStore(Db db)
     public List<ProviderRow> Providers()
     {
         using var s = db.Open();
-        return s.Query("SELECT id, name, code, notes FROM provider ORDER BY name",
-            r => new ProviderRow(r.Int("id"), r.Text("name"), r.Text("code"), r.TextOrNull("notes")));
+        return s.Query("SELECT id, name, code, notes, no_balancing FROM provider ORDER BY name",
+            r => new ProviderRow(r.Int("id"), r.Text("name"), r.Text("code"), r.TextOrNull("notes"), r.Bool("no_balancing")));
     }
 
     // ---- Facilities ----

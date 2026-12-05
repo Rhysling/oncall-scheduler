@@ -26,6 +26,8 @@ public enum ConflictKind
     MonthlyLimit,
     /// <summary>A pinned assignment in a draft being re-solved.</summary>
     Pinned,
+    /// <summary>A no-balancing provider may only cover slots with an affirmative preference and no negative one.</summary>
+    NoBalancing,
 }
 
 /// <summary>One administrator-entered hard rule taking part in a conflict.</summary>
@@ -142,6 +144,16 @@ public static class InfeasibilityExplainer
                     model.Add(LinearExpr.Sum(vars) >= 1).OnlyEnforceIf(g);
                 }
             }
+        }
+
+        // No-balancing providers: one switch each, for all the slots their rule doesn't allow.
+        foreach (var p in problem.Providers.Where(p => p.NoBalancing))
+        {
+            var vars = x.Where(kv => kv.Key.P == p.Id && !problem.IsNoBalancingAllowed(p.Id, kv.Key.F, kv.Key.D)).Select(kv => kv.Value).ToList();
+            if (vars.Count == 0) continue;
+            var g = Guard(new(ConflictKind.NoBalancing, p.Id, null, null,
+                $"{providers[p.Id]} is a no-balancing provider: only slots where they prefer the date or the facility and dislike neither, or pinned slots at a facility they don't dislike."));
+            model.Add(LinearExpr.Sum(vars) == 0).OnlyEnforceIf(g);
         }
 
         // Pinned assignments: one switch each.

@@ -29,6 +29,41 @@ public class ReferenceStoreTests
     }
 
     [Fact]
+    public void No_balancing_flag_is_stored_and_reaches_the_problem()
+    {
+        using var t = new TestDb();
+        var alpha = t.Reference.AddProvider("Alpha", "ALP");
+        var nolan = t.Reference.AddProvider("Nolan", "NOL", noBalancing: true);
+        Assert.False(t.Reference.Providers().Single(p => p.Id == alpha).NoBalancing);
+        Assert.True(t.Reference.Providers().Single(p => p.Id == nolan).NoBalancing);
+
+        t.Reference.UpdateProvider(new ProviderRow(alpha, "Alpha", "ALP", null, NoBalancing: true));
+        t.Reference.UpdateProvider(new ProviderRow(nolan, "Nolan", "NOL", null));
+        var problem = new ProblemLoader(t.Db).Load(2027, 2);
+        Assert.True(problem.IsNoBalancing(alpha));
+        Assert.False(problem.IsNoBalancing(nolan));
+        Assert.True(ProblemSnapshot.FromJson(ProblemSnapshot.ToJson(problem)).IsNoBalancing(alpha));
+    }
+
+    [Fact]
+    public void Placing_a_no_balancing_provider_by_hand_pins_the_slot()
+    {
+        using var t = new TestDb();
+        var alpha = t.Reference.AddProvider("Alpha", "ALP");
+        var nolan = t.Reference.AddProvider("Nolan", "NOL", noBalancing: true);
+        var north = t.Reference.AddFacility("North", "NOR");
+        var store = new ScheduleStore(t.Db);
+        var (d1, d2) = (new DateOnly(2027, 2, 1), new DateOnly(2027, 2, 2));
+        var id = store.CreateDraft(2027, 2, [new Assignment(north, d1, alpha), new Assignment(north, d2, alpha)], "draft");
+
+        store.SetProvider(id, north, d1, nolan);
+        store.SetProvider(id, north, d2, alpha); // unchanged: a balanced provider is not pinned
+        var slots = store.Get(id)!.Slots.ToDictionary(x => x.Date);
+        Assert.True(slots[d1].Pinned);
+        Assert.False(slots[d2].Pinned);
+    }
+
+    [Fact]
     public void Provider_names_and_codes_are_unique_ignoring_case()
     {
         using var t = new TestDb();

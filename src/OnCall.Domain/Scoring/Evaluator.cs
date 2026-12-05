@@ -29,6 +29,8 @@ public static class Rules
     public const string ProviderInactive = "ProviderInactive";
     public const string CoverageNotNeeded = "CoverageNotNeeded";
     public const string InvalidAssignment = "InvalidAssignment";
+    /// <summary>A no-balancing provider on a slot without an affirmative preference, or with a negative one.</summary>
+    public const string NoBalancingSlot = "NoBalancingSlot";
 }
 
 /// <summary>One soft-rule cost, explained.</summary>
@@ -116,6 +118,11 @@ public static class Evaluator
         {
             if (problem.FacilityPreferenceOf(a.ProviderId, a.FacilityId) == FacilityPreference.Cannot)
                 violations.Add(new(Rules.CannotFacility, $"{P(a.ProviderId)} is assigned to {F(a.FacilityId)} on {a.Date:yyyy-MM-dd}, which they cannot cover."));
+            else if (problem.IsNoBalancing(a.ProviderId) && problem.DatePreferenceOf(a.ProviderId, a.Date) != DatePreference.Forbidden
+                     && !problem.IsNoBalancingAllowed(a.ProviderId, a.FacilityId, a.Date))
+                violations.Add(new(Rules.NoBalancingSlot, problem.IsNegative(a.ProviderId, a.FacilityId, a.Date)
+                    ? $"{P(a.ProviderId)} (no balancing) is assigned to {F(a.FacilityId)} on {a.Date:yyyy-MM-dd}, which they have a negative preference for (date {problem.DatePreferenceOf(a.ProviderId, a.Date)}{Why(a.ProviderId, a.Date)}, facility {problem.FacilityPreferenceOf(a.ProviderId, a.FacilityId)}){(problem.IsPinned(a.ProviderId, a.FacilityId, a.Date) ? "; a pin allows any date, but not a disliked facility" : "; pin the slot to allow it")}."
+                    : $"{P(a.ProviderId)} (no balancing) is assigned to {F(a.FacilityId)} on {a.Date:yyyy-MM-dd}, which neither the date nor the facility is preferred for; pin the slot to allow it."));
 
             var facilityCost = CostModel.FacilityPreferenceCost(problem, a.ProviderId, a.FacilityId);
             if (facilityCost != 0)
@@ -158,6 +165,7 @@ public static class Evaluator
             {
                 var (from, to) = (CoveredBy(pair.FacilityId, pair.From), CoveredBy(pair.FacilityId, pair.To));
                 if (from is null || to is null || from == to) continue; // an uncovered day is already a violation
+                if (problem.IsNoBalancing(from.Value) || problem.IsNoBalancing(to.Value)) continue; // NBTPs are exempt
                 costs.Add(new(Rules.WeekendHandoff, to.Value, pair.To, pair.FacilityId, problem.Weights.WeekendHandoff,
                     $"{F(pair.FacilityId)}, weekend of {pair.Weekend.Label}: handoff {pair.From:ddd} → {pair.To:ddd} ({P(from.Value)} → {P(to.Value)})."));
             }
@@ -170,7 +178,7 @@ public static class Evaluator
                 || WeekendRules.CurrentDays(problem, w).Any(d => byProviderDay[(providerId, d)].Any());
 
             foreach (var pair in WeekendRules.BackToBackPairs(problem))
-            foreach (var p in problem.Providers)
+            foreach (var p in problem.BalancedProviders) // NBTPs are exempt
                 if (Worked(p.Id, pair.First) && Worked(p.Id, pair.Second))
                     costs.Add(new(Rules.BackToBackWeekends, p.Id, pair.Second.Friday, null, problem.Weights.BackToBackWeekends,
                         $"{P(p.Id)} works back-to-back weekends {pair.First.Label} and {pair.Second.Label}."));

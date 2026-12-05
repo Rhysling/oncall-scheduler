@@ -2026,7 +2026,8 @@
           "Requires",
           "ConsecutiveDays",
           "MonthlyLimit",
-          "Pinned"
+          "Pinned",
+          "NoBalancing"
         ]
       },
       "CostItem": {
@@ -2515,6 +2516,10 @@
               "null",
               "string"
             ]
+          },
+          "noBalancing": {
+            "type": "boolean",
+            "default": false
           }
         }
       },
@@ -2542,6 +2547,10 @@
               "null",
               "string"
             ]
+          },
+          "noBalancing": {
+            "type": "boolean",
+            "default": false
           }
         }
       },

@@ -15,6 +15,7 @@
 	let newName = $state('');
 	let newCode = $state('');
 	let newNotes = $state('');
+	let newNoBalancing = $state(false);
 	let newFrom = $state(today);
 	let newFte = $state(100);
 
@@ -24,6 +25,7 @@
 		name: string;
 		code: string;
 		notes: string;
+		noBalancing: boolean;
 		periods: FtePeriod[];
 	} | null>(null);
 
@@ -56,7 +58,12 @@
 		run(async () => {
 			const created = await call(
 				api.POST('/api/providers', {
-					body: { name: newName.trim(), code: newCode.trim(), notes: newNotes.trim() || null }
+					body: {
+						name: newName.trim(),
+						code: newCode.trim(),
+						notes: newNotes.trim() || null,
+						noBalancing: newNoBalancing
+					}
 				})
 			);
 			await call(
@@ -68,6 +75,7 @@
 			newName = '';
 			newCode = '';
 			newNotes = '';
+			newNoBalancing = false;
 		});
 	}
 
@@ -77,6 +85,7 @@
 			name: p.name,
 			code: p.code,
 			notes: p.notes ?? '',
+			noBalancing: p.noBalancing ?? false,
 			periods: (data.fte.get(p.id) ?? []).map((x) => ({ ...x }))
 		};
 	}
@@ -90,7 +99,12 @@
 				await call(
 					api.PUT('/api/providers/{id}', {
 						params: { path: { id: e.id } },
-						body: { name: e.name.trim(), code: e.code.trim(), notes: e.notes.trim() || null }
+						body: {
+							name: e.name.trim(),
+							code: e.code.trim(),
+							notes: e.notes.trim() || null,
+							noBalancing: e.noBalancing
+						}
 					})
 				);
 				await call(
@@ -130,18 +144,29 @@
 	proportionally smaller share of days, weekends and holidays. To record someone leaving, give their
 	last period an end date.
 </p>
+<p class="muted">
+	A <strong>no balancing</strong> provider is left out of all balancing. They are scheduled first, and
+	only on days or facilities they prefer (a preferred or Must date, or a facility preference of 4–5),
+	never where a preference is negative. They take every such slot they can; everyone else shares the rest.
+	Their consecutive-day and monthly maximums are always enforced. Placing them by hand in a schedule pins
+	the slot, which allows any date except a Forbidden one, at a facility they don’t dislike.
+</p>
 
 {#if error}<p class="error" role="alert">{error}</p>{/if}
 
 <table>
 	<thead>
-		<tr><th>Name</th><th>Code</th><th>FTE today</th><th>FTE periods</th><th>Notes</th><th></th></tr>
+		<tr>
+			<th>Name</th><th>Code</th><th>Balancing</th><th>FTE today</th><th>FTE periods</th><th>
+				Notes
+			</th><th></th>
+		</tr>
 	</thead>
 	<tbody>
 		{#each data.providers as p (p.id)}
 			{#if editing?.id === p.id}
 				<tr class="editing">
-					<td colspan="6">
+					<td colspan="7">
 						<form class="edit" onsubmit={save}>
 							<div class="row">
 								<label class="field">Name <input bind:value={editing.name} required /></label>
@@ -149,6 +174,9 @@
 									Code <CodeInput bind:value={editing.code} />
 								</label>
 								<label class="field grow">Notes <input bind:value={editing.notes} /></label>
+								<label class="row small check">
+									<input type="checkbox" bind:checked={editing.noBalancing} /> No balancing
+								</label>
 							</div>
 							<fieldset>
 								<legend>FTE periods</legend>
@@ -198,6 +226,13 @@
 				<tr>
 					<td>{p.name}</td>
 					<td><span class="code">{p.code}</span></td>
+					<td>
+						{#if p.noBalancing}<span class="badge accent">No balancing</span>{:else}<span
+								class="muted small"
+							>
+								Balanced
+							</span>{/if}
+					</td>
 					<td>{currentFte(p.id)}</td>
 					<td class="small">
 						{#each data.fte.get(p.id) ?? [] as period, i (i)}<div>
@@ -212,7 +247,7 @@
 				</tr>
 			{/if}
 		{:else}
-			<tr><td colspan="6" class="muted">No providers yet.</td></tr>
+			<tr><td colspan="7" class="muted">No providers yet.</td></tr>
 		{/each}
 	</tbody>
 </table>
@@ -228,6 +263,9 @@
 		FTE % <input type="number" min="0" max="100" bind:value={newFte} required style="width: 6rem" />
 	</label>
 	<label class="field grow">Notes <input bind:value={newNotes} /></label>
+	<label class="row small check">
+		<input type="checkbox" bind:checked={newNoBalancing} /> No balancing
+	</label>
 	<button class="primary" type="submit" disabled={busy}>Add</button>
 </form>
 <p class="muted small">

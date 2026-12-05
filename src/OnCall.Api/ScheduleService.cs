@@ -86,7 +86,9 @@ public sealed class ScheduleService(ProblemLoader loader, ScheduleStore schedule
     public ScheduleDetailDto Detail(int scheduleId)
     {
         var detail = schedules.Get(scheduleId) ?? throw new KeyNotFoundException($"No schedule with id {scheduleId}.");
-        var problem = loader.Load(detail.Schedule.Year, detail.Schedule.Month);
+        // With the pins: a pinned no-balancing provider's slot is allowed (a hand edit pins it).
+        var problem = loader.Load(detail.Schedule.Year, detail.Schedule.Month)
+            .WithPins(detail.Slots.Where(s => s.Pinned).Select(s => s.ToAssignment()).ToList());
         var evaluation = Evaluator.Evaluate(problem, detail.Assignments);
         var backups = BackupChecks.Check(problem, detail.Slots.Select(s => new BackupSlot(s.FacilityId, s.Date, s.ProviderId, s.BackupProviderId)).ToList());
         return new ScheduleDetailDto(

@@ -24,6 +24,10 @@ public sealed record MonthlyCountCheck(MonthlyLimitRule Limit) : AdHocCheck(Limi
 /// Expands ad hoc rules into concrete checks for one month. The Evaluator and the solver both consume this list,
 /// so they agree on what is checked. Day-of-week rules are not here: they act through
 /// <see cref="ScheduleProblem.DatePreferenceOf"/>.
+///
+/// No-balancing providers (NBTPs) are never placed where a rule is against it, so for them some soft rules become
+/// Hard: their consecutive-day limits and monthly maximums, and keep-apart and requires rules between two NBTPs.
+/// Keep-apart and requires rules between an NBTP and a balanced provider, and monthly minimums, keep their strength.
 /// </summary>
 public static class AdHocChecks
 {
@@ -33,19 +37,28 @@ public static class AdHocChecks
         var checks = new List<AdHocCheck>();
         bool OnDay(IReadOnlySet<DayOfWeek>? filter, DateOnly d) => filter is null || filter.Contains(d.DayOfWeek);
         bool TouchesMonth(AdHocRule r) => days.Any(r.AppliesOn);
+        bool Nbtp(int providerId) => problem.IsNoBalancing(providerId);
 
         foreach (var rule in problem.AdHocRules)
         {
             switch (rule)
             {
                 case KeepApartRule r:
+                    if (Nbtp(r.ProviderA) && Nbtp(r.ProviderB)) r = r with { Strength = RuleStrength.Hard };
                     checks.AddRange(days.Where(d => r.AppliesOn(d) && OnDay(r.Days, d)).Select(d => new BothWorkCheck(r, d)));
                     break;
                 case RequiresRule r:
+                    if (Nbtp(r.ProviderId) && Nbtp(r.RequiredProviderId)) r = r with { Strength = RuleStrength.Hard };
                     checks.AddRange(days.Where(d => r.AppliesOn(d) && OnDay(r.Days, d)).Select(d => new WorksWithoutCheck(r, d)));
                     break;
                 case MonthlyLimitRule r when TouchesMonth(r):
-                    checks.Add(new MonthlyCountCheck(r));
+                    if (Nbtp(r.ProviderId) && r.MaxDays is not null && r.Strength != RuleStrength.Hard)
+                    {
+                        // The maximum becomes Hard; a minimum stays a separate check at the rule's own strength.
+                        checks.Add(new MonthlyCountCheck(r with { MinDays = null, Strength = RuleStrength.Hard }));
+                        if (r.MinDays is not null) checks.Add(new MonthlyCountCheck(r with { MaxDays = null }));
+                    }
+                    else checks.Add(new MonthlyCountCheck(r));
                     break;
             }
         }
@@ -55,7 +68,9 @@ public static class AdHocChecks
         foreach (var p in problem.Providers)
         {
             var own = consecutive.Where(r => r.ProviderId == p.Id).ToList();
-            foreach (var rule in own.Count > 0 ? own : consecutive.Where(r => r.ProviderId is null))
+            var applied = (own.Count > 0 ? own : consecutive.Where(r => r.ProviderId is null))
+                .Select(r => Nbtp(p.Id) ? r with { Strength = RuleStrength.Hard } : r);
+            foreach (var rule in applied)
             foreach (var end in days.Where(rule.AppliesOn))
             {
                 var start = end.AddDays(-rule.MaxDays);

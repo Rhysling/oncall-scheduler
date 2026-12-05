@@ -1,7 +1,11 @@
 namespace OnCall.Domain;
 
 /// <param name="Code">Short abbreviation (see <see cref="EntityCode"/>), unique among providers.</param>
-public sealed record Provider(int Id, string Name, string Code);
+/// <param name="NoBalancing">
+/// A "no balancing" provider (NBTP): left out of every balancing rule, assigned only to slots with an affirmative
+/// preference and no negative one, and placed before everyone else (see <see cref="ScheduleProblem.IsAffirmative"/>).
+/// </param>
+public sealed record Provider(int Id, string Name, string Code, bool NoBalancing = false);
 
 /// <param name="Code">Short abbreviation (see <see cref="EntityCode"/>), unique among facilities.</param>
 public sealed record Facility(int Id, string Name, string Code);

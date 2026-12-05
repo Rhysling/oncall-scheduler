@@ -87,7 +87,9 @@ public sealed class ScheduleStore(Db db)
 
     /// <summary>
     /// Sets (or with null, removes) the provider for a facility-day. Removing also removes the backup and pin.
-    /// On a published schedule the change is audited, and <paramref name="changedBy"/> is required.
+    /// Placing a no-balancing provider pins the slot: their rule then requires it (see
+    /// <see cref="ScheduleProblem.IsNoBalancingAllowed"/>). On a published schedule the change is audited, and
+    /// <paramref name="changedBy"/> is required.
     /// </summary>
     public void SetProvider(int scheduleId, int facilityId, DateOnly date, int? providerId, string changedBy = "admin", string? reason = null)
     {
@@ -107,6 +109,12 @@ public sealed class ScheduleStore(Db db)
                 INSERT INTO schedule_assignment (schedule_id, facility_id, date, provider_id) VALUES ($s, $f, $d, $p)
                 ON CONFLICT (schedule_id, facility_id, date) DO UPDATE SET provider_id = excluded.provider_id,
                     backup_provider_id = CASE WHEN backup_provider_id = excluded.provider_id THEN NULL ELSE backup_provider_id END
+                """, ("$s", scheduleId), ("$f", facilityId), ("$d", date), ("$p", providerId));
+        if (providerId is not null)
+            s.Execute("""
+                UPDATE schedule_assignment SET pinned = 1
+                WHERE schedule_id = $s AND facility_id = $f AND date = $d
+                  AND EXISTS (SELECT 1 FROM provider WHERE id = $p AND no_balancing = 1)
                 """, ("$s", scheduleId), ("$f", facilityId), ("$d", date), ("$p", providerId));
 
         if (schedule.Status == ScheduleStatus.Published)

@@ -13,7 +13,8 @@ const LABELS: Record<string, string> = {
 	KeepApart: 'Custom: keep apart',
 	Requires: 'Custom: works only with',
 	ConsecutiveDays: 'Custom: consecutive days',
-	MonthlyLimit: 'Custom: monthly limits'
+	MonthlyLimit: 'Custom: monthly limits',
+	NoBalancingSlot: 'No-balancing provider outside their preferences'
 };
 
 export function ruleLabel(rule: string): string {
