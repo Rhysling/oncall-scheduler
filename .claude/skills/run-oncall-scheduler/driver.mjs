@@ -17,8 +17,14 @@ mkdirSync(OUT, { recursive: true });
 const errors = [];
 const browser = await chromium.launch({ channel: 'msedge' });
 const page = await (await browser.newContext({ viewport: { width: 1500, height: 1000 } })).newPage();
+page.setDefaultTimeout(10_000); // a wrong target fails in 10 s, not 30; `wait` allows 60 s (solving)
 page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
 page.on('pageerror', (e) => errors.push(String(e)));
+// confirm()/alert() dialogs (Delete, Publish) are accepted and echoed, so a script can delete things.
+page.on('dialog', async (d) => {
+	console.log(`  [dialog accepted] ${d.message().replace(/\s+/g, ' ')}`);
+	await d.accept();
+});
 
 // Edits save through fetch calls the page starts on its own; count them so commands can wait for the save.
 let inflight = 0;
@@ -31,13 +37,23 @@ async function settle() {
 }
 
 /**
- * A locator from "label=…", "role=button:Name", "text=…", or a CSS selector. Labels match exactly when they
- * can; a <select> wrapped in its <label> has the option texts in its name, so it falls back to "contains".
+ * A locator from "label=…", "role=button:Name", "text=…", or a CSS selector.
+ * label= tries, in order: an exact accessible name; a control inside a <label> whose text STARTS with the
+ * words (a <select> wrapped in its label has every option's text in its name, so exact fails, and
+ * "contains" would also hit e.g. a Type select with a "Weekly preference" option); then "contains".
  */
 async function find(target) {
 	if (target.startsWith('label=')) {
-		const exact = page.getByLabel(target.slice(6), { exact: true });
-		return (await exact.count()) > 0 ? exact : page.getByLabel(target.slice(6)).first();
+		const text = target.slice(6);
+		const exact = page.getByLabel(text, { exact: true });
+		if ((await exact.count()) > 0) return exact.first();
+		const escaped = text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+		const wrapped = page
+			.locator('label')
+			.filter({ hasText: new RegExp(`^\\s*${escaped}`) })
+			.locator('select, input, textarea');
+		if ((await wrapped.count()) > 0) return wrapped.first();
+		return page.getByLabel(text).first();
 	}
 	if (target.startsWith('text=')) return page.getByText(target.slice(5));
 	if (target.startsWith('role=')) {
@@ -99,7 +115,7 @@ const commands = {
 	login: async () => (await login(), `at ${page.url()}`),
 	seed,
 	nav: async (path) => (await page.goto(`${BASE}${path}`), await page.waitForLoadState('networkidle'), page.url()),
-	wait: async (target) => (await (await find(target)).waitFor(), 'ok'),
+	wait: async (target) => (await (await find(target)).waitFor({ timeout: 60_000 }), 'ok'),
 	shot: async (rest) => {
 		const [name, full] = rest.split(/\s+/);
 		const path = `${OUT}/${name}.png`;
@@ -130,6 +146,7 @@ function parse(line) {
 }
 
 let failed = false;
+let reported = 0; // page errors already printed
 for await (const raw of createInterface({ input: process.stdin })) {
 	const line = raw.trim();
 	if (!line || line.startsWith('#')) continue;
@@ -142,6 +159,11 @@ for await (const raw of createInterface({ input: process.stdin })) {
 		failed = true;
 		console.log(`> ${line}\n  FAILED: ${e.message.split('\n')[0]}`);
 	}
+	// An uncaught exception in the page (SvelteKit then shows "500 Internal Error") is reported right
+	// after the command that caused it; otherwise every later command just times out.
+	const crashes = errors.slice(reported).filter((m) => !m.startsWith('Failed to load resource'));
+	reported = errors.length;
+	for (const m of crashes) console.log(`  PAGE ERROR: ${m.split('\n')[0]}`);
 }
 await browser.close();
 process.exit(failed ? 1 : 0);

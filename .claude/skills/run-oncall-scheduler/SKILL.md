@@ -74,7 +74,9 @@ EOF
 ```
 
 Each command echoes as `> command` followed by its result, or `FAILED: …`; the exit code is 1 if any
-command failed. Screenshots land in `$RUN/shots/<name>.png` (on this machine
+command failed. A crash inside the page shows as `PAGE ERROR: …` under the command that caused it.
+`confirm()` dialogs (Delete, Publish) are accepted and echoed as `[dialog accepted] …`. Steps time out
+after 10 s (`wait`: 60 s). Screenshots land in `$RUN/shots/<name>.png` (on this machine
 `C:/Users/<you>/AppData/Local/Temp/oncall-run/shots/`). **Open them and look.**
 
 | command | does |
@@ -93,10 +95,15 @@ command failed. Screenshots land in `$RUN/shots/<name>.png` (on this machine
 | `errors` | browser console errors so far |
 | `sleep <ms>` | pause |
 
-Targets: `label=<accessible name>` (exact, else contains), `role=<role>:<exact name>`, `text=<text>`,
-or a CSS selector. Grid cells have names like `Dr Chen, Jan 4, 2027` (date grid) and `Dr Adams at
-North` (facility grid): full provider name, not the code. With `select`/`fill`, quote a target that has
-spaces: `select "label=Dr Baker, Jan 8, 2027" 3`.
+Targets: `label=<name>`, `role=<role>:<exact name>`, `text=<text>`, or a CSS selector (e.g.
+`section:nth-of-type(2) button` = the second rule type's Add button on /rules). `label=` tries an exact
+accessible name, then a control inside a `<label>` whose text starts with the words, then "contains".
+Grid cells have names like `Dr Chen, Jan 4, 2027` (date grid) and `Dr Adams at North` (facility
+grid): full provider name, not the code.
+
+**Quote `select`/`fill` targets that contain spaces:** `select "label=Kept apart from" Dr Chen`.
+Unquoted, the first word is the target and the rest is the value. (`click`, `wait`, `text` and `value`
+take the whole rest of the line, so they need no quotes.)
 
 5. Stop (PowerShell):
 
@@ -121,7 +128,13 @@ cd web && npm run check && npm test && npm run lint
   `networkidle` returns at once. The driver counts in-flight requests and waits for them (`settle`).
   Without that, a `get` right after `select` reads the old data.
 - **A `<select>` inside its `<label>` gets the option texts in its accessible name.** So
-  `getByLabel('Provider', { exact: true })` finds nothing. `label=` falls back to a "contains" match.
+  `getByLabel('Provider', { exact: true })` finds nothing. A plain "contains" match is not safe
+  either: `Preference` matched the rule form's disabled Type select (it has a "Weekly preference"
+  option), and the step hung. That is why `label=` tries "label text starts with" before "contains".
+- **A page crash leaves every later step timing out.** For example, a Svelte `bind:value` on
+  `<input type="number">` holds a number, not a string, and code calling `.trim()` on it threw. The
+  page then showed "500 Internal Error". Look for the first `PAGE ERROR:` line, not the timeouts
+  after it.
 - **Playwright's bundled Chromium may not match the installed Playwright version.** The error was
   `Executable doesn't exist at …chromium_headless_shell-1255…`. Using Edge (`channel: 'msedge'`)
   avoids the download.
