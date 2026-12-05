@@ -11,6 +11,7 @@ public static class SettingsEndpoints
     {
         var group = api.MapGroup("/settings").WithTags("Settings");
         group.MapGet("/weights", (SettingsStore s) => TypedResults.Ok(s.Weights())).WithName("GetWeights");
+        group.MapGet("/weights/defaults", () => TypedResults.Ok(ScoringWeights.Default)).WithName("GetDefaultWeights");
         group.MapPut("/weights", (ScoringWeights weights, SettingsStore s) =>
         {
             if (typeof(ScoringWeights).GetProperties().Any(p => p.PropertyType == typeof(int) && (int)p.GetValue(weights)! < 0))

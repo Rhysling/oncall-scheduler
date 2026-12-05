@@ -187,6 +187,29 @@ public class HistoryImportTests
     }
 }
 
+public class SettingsApiTests
+{
+    [Fact]
+    public async Task Weights_are_saved_validated_and_can_go_back_to_the_defaults()
+    {
+        using var factory = new ApiFactory();
+        var client = await factory.LoggedInClient();
+        var defaults = await (await client.GetAsync("/api/settings/weights/defaults")).Read<ScoringWeights>();
+        Assert.Equal(ScoringWeights.Default, defaults);
+        Assert.Equal(defaults, await (await client.GetAsync("/api/settings/weights")).Read<ScoringWeights>());
+
+        var changed = defaults with { BackToBackWeekends = 0, DatePreference = 15 };
+        Assert.Equal(HttpStatusCode.NoContent, (await client.Put("/api/settings/weights", changed)).StatusCode);
+        Assert.Equal(changed, await (await client.GetAsync("/api/settings/weights")).Read<ScoringWeights>());
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.Put("/api/settings/weights", defaults with { WeekendHandoff = -1 })).StatusCode);
+
+        Assert.Equal(HttpStatusCode.NoContent, (await client.Put("/api/settings/history-start", new HistoryStartDto(new(2026, 1, 1)))).StatusCode);
+        Assert.Equal(new DateOnly(2026, 1, 1), (await (await client.GetAsync("/api/settings/history-start")).Read<HistoryStartDto>()).Date);
+        await client.Put("/api/settings/history-start", new HistoryStartDto(null));
+        Assert.Null((await (await client.GetAsync("/api/settings/history-start")).Read<HistoryStartDto>()).Date);
+    }
+}
+
 public class ScheduleWorkflowTests
 {
     /// <summary>6 providers, 2 facilities, February 2027.</summary>

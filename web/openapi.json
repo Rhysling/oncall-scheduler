@@ -955,6 +955,26 @@
         }
       }
     },
+    "/api/settings/weights/defaults": {
+      "get": {
+        "tags": [
+          "Settings"
+        ],
+        "operationId": "GetDefaultWeights",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScoringWeights"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/settings/history-start": {
       "get": {
         "tags": [
