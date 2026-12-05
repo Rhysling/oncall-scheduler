@@ -1,0 +1,9 @@
+{
+	"name": "run-oncall-scheduler-driver",
+	"private": true,
+	"type": "module",
+	"description": "Browser driver for the OnCall Scheduler web UI (agent tooling, not part of the app).",
+	"dependencies": {
+		"playwright": "^1.65.2"
+	}
+}
