@@ -226,8 +226,10 @@ public sealed class ScheduleProblem
         var facilityIds = Facilities.Select(f => f.Id).ToHashSet();
         if (providerIds.Count != Providers.Count) errors.Add("Duplicate provider ids.");
         if (facilityIds.Count != Facilities.Count) errors.Add("Duplicate facility ids.");
-        CheckCodes("Provider", Providers.Select(p => (p.Id, p.Name, p.Code)), errors);
-        CheckCodes("Facility", Facilities.Select(f => (f.Id, f.Name, f.Code)), errors);
+        CheckIdentifiers("Provider", "short name", ProviderShortName.Problem, ProviderShortName.Comparer,
+            Providers.Select(p => (p.Id, p.Name, p.ShortName)), errors);
+        CheckIdentifiers("Facility", "code", EntityCode.Problem, EntityCode.Comparer,
+            Facilities.Select(f => (f.Id, f.Name, f.Code)), errors);
 
         foreach (var ((p, d), v) in DatePreferences)
         {
@@ -279,14 +281,16 @@ public sealed class ScheduleProblem
         return errors;
     }
 
-    private static void CheckCodes(string kind, IEnumerable<(int Id, string Name, string Code)> entities, List<string> errors)
+    /// <summary>Checks the identifier each entity is known by (provider short name, facility code): valid and unique.</summary>
+    private static void CheckIdentifiers(string kind, string what, Func<string?, string?> problemOf, StringComparer comparer,
+        IEnumerable<(int Id, string Name, string Value)> entities, List<string> errors)
     {
         var list = entities.ToList();
         foreach (var e in list)
-            if (EntityCode.Problem(e.Code) is { } problem) errors.Add($"{kind} {e.Name} ({e.Id}): {problem}");
-        foreach (var group in list.Where(e => EntityCode.Problem(e.Code) is null)
-                     .GroupBy(e => e.Code.Trim(), EntityCode.Comparer).Where(g => g.Count() > 1))
-            errors.Add($"{kind} code \"{group.Key}\" is used by {string.Join(", ", group.Select(e => e.Name))}.");
+            if (problemOf(e.Value) is { } problem) errors.Add($"{kind} {e.Name} ({e.Id}): {problem}");
+        foreach (var group in list.Where(e => problemOf(e.Value) is null)
+                     .GroupBy(e => e.Value.Trim(), comparer).Where(g => g.Count() > 1))
+            errors.Add($"{kind} {what} \"{group.Key}\" is used by {string.Join(", ", group.Select(e => e.Name))}.");
     }
 
     private void ValidateAdHocRules(List<string> errors, HashSet<int> providerIds)

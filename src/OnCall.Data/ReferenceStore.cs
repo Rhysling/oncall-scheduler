@@ -3,7 +3,7 @@ using OnCall.Domain;
 namespace OnCall.Data;
 
 /// <param name="NoBalancing">A no-balancing provider (NBTP): see <see cref="Provider.NoBalancing"/>.</param>
-public sealed record ProviderRow(int Id, string Name, string Code, string? Notes, bool NoBalancing = false);
+public sealed record ProviderRow(int Id, string Name, string ShortName, string? Notes, bool NoBalancing = false);
 
 public sealed record FacilityRow(int Id, string Name, string Code, DateOnly? ActiveFrom, DateOnly? ActiveTo, string? Notes)
 {
@@ -14,7 +14,7 @@ public sealed record HolidayRow(DateOnly Date, string Name);
 
 public sealed record ClosureRow(int FacilityId, DateOnly Date, string? Reason);
 
-/// <summary>A name or code that another provider (or facility) already uses. The API answers 409.</summary>
+/// <summary>A name, short name or code that another provider (or facility) already uses. The API answers 409.</summary>
 public sealed class DuplicateValueException(string message) : Exception(message);
 
 /// <summary>Providers, facilities, FTE periods, holidays and facility closures.</summary>
@@ -22,27 +22,27 @@ public sealed class ReferenceStore(Db db)
 {
     // ---- Providers ----
 
-    /// <summary>Adds a provider. The name is required; the code must satisfy <see cref="EntityCode"/>.</summary>
-    public int AddProvider(string name, string code, string? notes = null, bool noBalancing = false)
+    /// <summary>Adds a provider. The name is required; the short name must satisfy <see cref="ProviderShortName"/>.</summary>
+    public int AddProvider(string name, string shortName, string? notes = null, bool noBalancing = false)
     {
-        (name, code) = (RequireName(name), EntityCode.Normalize(code));
+        (name, shortName) = (RequireName(name), ProviderShortName.Normalize(shortName));
         using var s = db.Open();
         s.Begin();
-        RequireUnique(s, "provider", null, name, code);
-        var id = (int)s.Insert("INSERT INTO provider (name, code, notes, no_balancing) VALUES ($name, $code, $notes, $nb)",
-            ("$name", name), ("$code", code), ("$notes", notes), ("$nb", noBalancing));
+        RequireUnique(s, "provider", ProviderIdentifier, null, name, shortName);
+        var id = (int)s.Insert("INSERT INTO provider (name, short_name, notes, no_balancing) VALUES ($name, $short, $notes, $nb)",
+            ("$name", name), ("$short", shortName), ("$notes", notes), ("$nb", noBalancing));
         s.Commit();
         return id;
     }
 
     public void UpdateProvider(ProviderRow p)
     {
-        var (name, code) = (RequireName(p.Name), EntityCode.Normalize(p.Code));
+        var (name, shortName) = (RequireName(p.Name), ProviderShortName.Normalize(p.ShortName));
         using var s = db.Open();
         s.Begin();
-        RequireUnique(s, "provider", p.Id, name, code);
-        RequireOne(s.Execute("UPDATE provider SET name = $name, code = $code, notes = $notes, no_balancing = $nb WHERE id = $id",
-            ("$id", p.Id), ("$name", name), ("$code", code), ("$notes", p.Notes), ("$nb", p.NoBalancing)), "provider", p.Id);
+        RequireUnique(s, "provider", ProviderIdentifier, p.Id, name, shortName);
+        RequireOne(s.Execute("UPDATE provider SET name = $name, short_name = $short, notes = $notes, no_balancing = $nb WHERE id = $id",
+            ("$id", p.Id), ("$name", name), ("$short", shortName), ("$notes", p.Notes), ("$nb", p.NoBalancing)), "provider", p.Id);
         s.Commit();
     }
 
@@ -56,8 +56,8 @@ public sealed class ReferenceStore(Db db)
     public List<ProviderRow> Providers()
     {
         using var s = db.Open();
-        return s.Query("SELECT id, name, code, notes, no_balancing FROM provider ORDER BY name",
-            r => new ProviderRow(r.Int("id"), r.Text("name"), r.Text("code"), r.TextOrNull("notes"), r.Bool("no_balancing")));
+        return s.Query("SELECT id, name, short_name, notes, no_balancing FROM provider ORDER BY name",
+            r => new ProviderRow(r.Int("id"), r.Text("name"), r.Text("short_name"), r.TextOrNull("notes"), r.Bool("no_balancing")));
     }
 
     // ---- Facilities ----
@@ -68,7 +68,7 @@ public sealed class ReferenceStore(Db db)
         (name, code) = (RequireName(name), EntityCode.Normalize(code));
         using var s = db.Open();
         s.Begin();
-        RequireUnique(s, "facility", null, name, code);
+        RequireUnique(s, "facility", FacilityIdentifier, null, name, code);
         var id = (int)s.Insert("INSERT INTO facility (name, code, active_from, active_to, notes) VALUES ($name, $code, $from, $to, $notes)",
             ("$name", name), ("$code", code), ("$from", activeFrom), ("$to", activeTo), ("$notes", notes));
         s.Commit();
@@ -80,7 +80,7 @@ public sealed class ReferenceStore(Db db)
         var (name, code) = (RequireName(f.Name), EntityCode.Normalize(f.Code));
         using var s = db.Open();
         s.Begin();
-        RequireUnique(s, "facility", f.Id, name, code);
+        RequireUnique(s, "facility", FacilityIdentifier, f.Id, name, code);
         RequireOne(s.Execute("""
             UPDATE facility SET name = $name, code = $code, active_from = $from, active_to = $to, notes = $notes
             WHERE id = $id
@@ -107,15 +107,21 @@ public sealed class ReferenceStore(Db db)
     private static string RequireName(string? name) =>
         string.IsNullOrWhiteSpace(name) ? throw new ArgumentException("Name is required.") : name.Trim();
 
-    /// <summary>Names and codes are unique per table, ignoring case (the columns are COLLATE NOCASE).</summary>
-    private static void RequireUnique(DbSession s, string table, int? id, string name, string code)
+    /// <summary>The short identifier column of a table and what it is called in messages.</summary>
+    private sealed record Identifier(string Column, string Label);
+    private static readonly Identifier ProviderIdentifier = new("short_name", "short name");
+    private static readonly Identifier FacilityIdentifier = new("code", "code");
+
+    /// <summary>Names and short names / codes are unique per table, ignoring case (the columns are COLLATE NOCASE).</summary>
+    private static void RequireUnique(DbSession s, string table, Identifier identifier, int? id, string name, string value)
     {
-        var other = s.Query($"SELECT name, code FROM {table} WHERE (name = $name OR code = $code) AND id IS NOT $id",
-            r => (Name: r.Text("name"), Code: r.Text("code")), ("$name", name), ("$code", code), ("$id", id)).FirstOrDefault();
+        var column = identifier.Column;
+        var other = s.Query($"SELECT name, {column} FROM {table} WHERE (name = $name OR {column} = $value) AND id IS NOT $id",
+            r => (Name: r.Text("name"), Value: r.Text(column)), ("$name", name), ("$value", value), ("$id", id)).FirstOrDefault();
         if (other.Name is null) return;
         throw new DuplicateValueException(string.Equals(other.Name, name, StringComparison.OrdinalIgnoreCase)
             ? $"Another {table} is already named \"{other.Name}\"."
-            : $"Another {table} already uses the code \"{other.Code}\" ({other.Name}).");
+            : $"Another {table} already uses the {identifier.Label} \"{other.Value}\" ({other.Name}).");
     }
 
     // ---- FTE periods ----

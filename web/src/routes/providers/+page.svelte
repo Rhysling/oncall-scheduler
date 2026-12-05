@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { invalidate } from '$app/navigation';
-	import CodeInput from '#lib/components/CodeInput.svelte';
+	import ShortNameInput from '#lib/components/ShortNameInput.svelte';
 	import { api, call, messageOf, type FtePeriod, type Provider } from '#lib/api/client.ts';
 	import { shortDate, toIso } from '#lib/dates.ts';
 	import type { PageProps } from './$types';
@@ -13,7 +13,7 @@
 	let error = $state('');
 	let busy = $state(false);
 	let newName = $state('');
-	let newCode = $state('');
+	let newShortName = $state('');
 	let newNotes = $state('');
 	let newNoBalancing = $state(false);
 	let newFrom = $state(today);
@@ -23,7 +23,7 @@
 	let editing = $state<{
 		id: number;
 		name: string;
-		code: string;
+		shortName: string;
 		notes: string;
 		noBalancing: boolean;
 		periods: FtePeriod[];
@@ -60,7 +60,7 @@
 				api.POST('/api/providers', {
 					body: {
 						name: newName.trim(),
-						code: newCode.trim(),
+						shortName: newShortName.trim(),
 						notes: newNotes.trim() || null,
 						noBalancing: newNoBalancing
 					}
@@ -73,7 +73,7 @@
 				})
 			);
 			newName = '';
-			newCode = '';
+			newShortName = '';
 			newNotes = '';
 			newNoBalancing = false;
 		});
@@ -83,7 +83,7 @@
 		editing = {
 			id: p.id,
 			name: p.name,
-			code: p.code,
+			shortName: p.shortName,
 			notes: p.notes ?? '',
 			noBalancing: p.noBalancing ?? false,
 			periods: (data.fte.get(p.id) ?? []).map((x) => ({ ...x }))
@@ -101,7 +101,7 @@
 						params: { path: { id: e.id } },
 						body: {
 							name: e.name.trim(),
-							code: e.code.trim(),
+							shortName: e.shortName.trim(),
 							notes: e.notes.trim() || null,
 							noBalancing: e.noBalancing
 						}
@@ -157,7 +157,7 @@
 <table>
 	<thead>
 		<tr>
-			<th>Name</th><th>Code</th><th>Balancing</th><th>FTE today</th><th>FTE periods</th><th>
+			<th>Name</th><th>Short name</th><th>Balancing</th><th>FTE today</th><th>FTE periods</th><th>
 				Notes
 			</th><th></th>
 		</tr>
@@ -171,7 +171,7 @@
 							<div class="row">
 								<label class="field">Name <input bind:value={editing.name} required /></label>
 								<label class="field">
-									Code <CodeInput bind:value={editing.code} />
+									Short name <ShortNameInput bind:value={editing.shortName} />
 								</label>
 								<label class="field grow">Notes <input bind:value={editing.notes} /></label>
 								<label class="row small check">
@@ -225,7 +225,7 @@
 			{:else}
 				<tr>
 					<td>{p.name}</td>
-					<td><span class="code">{p.code}</span></td>
+					<td><span class="short-name">{p.shortName}</span></td>
 					<td>
 						{#if p.noBalancing}<span class="badge accent">No balancing</span>{:else}<span
 								class="muted small"
@@ -256,7 +256,7 @@
 <form class="row card add" onsubmit={add}>
 	<label class="field">Name <input bind:value={newName} required /></label>
 	<label class="field">
-		Code <CodeInput bind:value={newCode} />
+		Short name <ShortNameInput bind:value={newShortName} />
 	</label>
 	<label class="field">Works from <input type="date" bind:value={newFrom} required /></label>
 	<label class="field">

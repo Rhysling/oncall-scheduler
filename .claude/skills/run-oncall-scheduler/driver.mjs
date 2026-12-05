@@ -82,7 +82,7 @@ async function seed() {
 	if ((await api('GET', '/api/providers')).length > 0) return 'already has providers; not seeded';
 	const names = ['Adams', 'Baker', 'Chen', 'Diaz', 'Evans', 'Foster', 'Garcia', 'Hughes', 'Ito', 'Jones', 'Khan'];
 	for (const n of names)
-		await api('POST', '/api/providers', { name: `Dr ${n}`, code: n.slice(0, 3).toUpperCase(), notes: null });
+		await api('POST', '/api/providers', { name: `Dr ${n}`, shortName: `Dr${n}`, notes: null });
 	for (const [name, code, activeTo] of [
 		['North', 'NOR', null],
 		['South', 'SOU', null],

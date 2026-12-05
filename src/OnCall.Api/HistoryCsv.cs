@@ -8,15 +8,15 @@ public sealed record CsvError(int Line, string Message);
 
 /// <summary>
 /// Parses history CSV: a header row naming the columns date, facility and provider (any order, any case), then
-/// one row per covered facility-day. Facilities and providers are matched by code or name, ignoring case. Dates are
-/// yyyy-MM-dd or M/d/yyyy. Quoted fields ("Smith, Jane") are supported.
+/// one row per covered facility-day. Facilities are matched by code or name, providers by short name or name, ignoring
+/// case. Dates are yyyy-MM-dd or M/d/yyyy. Quoted fields ("Smith, Jane") are supported.
 /// </summary>
 public static class HistoryCsv
 {
     private static readonly string[] DateFormats = ["yyyy-MM-dd", "M/d/yyyy", "MM/dd/yyyy"];
 
     public static (List<Assignment> Rows, List<CsvError> Errors) Parse(
-        string text, IReadOnlyList<(int Id, string Name, string Code)> providers,
+        string text, IReadOnlyList<(int Id, string Name, string ShortName)> providers,
         IReadOnlyList<(int Id, string Name, string Code)> facilities)
     {
         var providerIndex = Index(providers);
@@ -45,8 +45,8 @@ public static class HistoryCsv
             var problems = new List<string>();
             if (!DateOnly.TryParseExact(Field(dateCol), DateFormats, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
                 problems.Add($"'{Field(dateCol)}' is not a date (use yyyy-MM-dd)");
-            var facilityId = Find(facilityIndex, "facility", Field(facilityCol), problems);
-            var providerId = Find(providerIndex, "provider", Field(providerCol), problems);
+            var facilityId = Find(facilityIndex, "facility", "code", Field(facilityCol), problems);
+            var providerId = Find(providerIndex, "provider", "short name", Field(providerCol), problems);
             if (problems.Count > 0)
             {
                 errors.Add(new CsvError(lineNo, string.Join("; ", problems) + "."));
@@ -73,20 +73,24 @@ public static class HistoryCsv
         return (rows, errors.OrderBy(e => e.Line).ToList());
     }
 
-    /// <summary>Code or name → id, ignoring case. Null marks a value that is one entity's code and another's name.</summary>
-    private static Dictionary<string, int?> Index(IEnumerable<(int Id, string Name, string Code)> entities)
+    /// <summary>
+    /// Short identifier (provider short name, facility code) or name → id, ignoring case. Null marks a value that is
+    /// one entity's short identifier and another's name.
+    /// </summary>
+    private static Dictionary<string, int?> Index(IEnumerable<(int Id, string Name, string Short)> entities)
     {
         var index = new Dictionary<string, int?>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (id, name, code) in entities)
-        foreach (var key in new[] { code, name })
+        foreach (var (id, name, shortId) in entities)
+        foreach (var key in new[] { shortId, name })
             index[key] = index.TryGetValue(key, out var existing) && existing != id ? null : id;
         return index;
     }
 
-    private static int Find(Dictionary<string, int?> index, string kind, string value, List<string> problems)
+    /// <param name="what">What the short identifier is called: "code" or "short name".</param>
+    private static int Find(Dictionary<string, int?> index, string kind, string what, string value, List<string> problems)
     {
-        if (!index.TryGetValue(value, out var id)) problems.Add($"no {kind} with the code or name '{value}'");
-        else if (id is null) problems.Add($"'{value}' is one {kind}'s code and another's name; use the other one");
+        if (!index.TryGetValue(value, out var id)) problems.Add($"no {kind} with the {what} or name '{value}'");
+        else if (id is null) problems.Add($"'{value}' is one {kind}'s {what} and another's name; use the other one");
         return id ?? 0;
     }
 

@@ -117,7 +117,7 @@
 			<tbody>
 				{#each data.providers as p (p.id)}
 					<tr>
-						<th scope="row">{p.name} <span class="code">{p.code}</span></th>
+						<th scope="row">{p.name} <span class="short-name">{p.shortName}</span></th>
 						{#each facilities as f (f.id)}
 							{@const value = valueOf(p.id, f.id)}
 							<td>

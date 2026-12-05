@@ -4,12 +4,12 @@ using OnCall.Domain;
 
 namespace OnCall.Api.Endpoints;
 
-/// <param name="Code">2–5 characters, unique among providers (ignoring case).</param>
+/// <param name="ShortName">2–12 characters, any case, unique among providers (ignoring case).</param>
 /// <param name="NoBalancing">
 /// No-balancing provider (NBTP): left out of balancing, assigned first and only where they prefer the date or the
 /// facility (and dislike neither). Omitted = false.
 /// </param>
-public sealed record ProviderInput(string Name, string Code, string? Notes, bool NoBalancing = false);
+public sealed record ProviderInput(string Name, string ShortName, string? Notes, bool NoBalancing = false);
 /// <param name="Code">2–5 characters, unique among facilities (ignoring case).</param>
 public sealed record FacilityInput(string Name, string Code, DateOnly? ActiveFrom, DateOnly? ActiveTo, string? Notes);
 public sealed record FtePeriodDto(DateOnly From, DateOnly? To, int FtePercent);
@@ -25,12 +25,12 @@ public static class ReferenceEndpoints
         providers.MapGet("/", (ReferenceStore s) => TypedResults.Ok(s.Providers())).WithName("ListProviders");
         providers.MapPost("/", (ProviderInput input, ReferenceStore s) =>
         {
-            var id = s.AddProvider(input.Name, input.Code, input.Notes, input.NoBalancing);
+            var id = s.AddProvider(input.Name, input.ShortName, input.Notes, input.NoBalancing);
             return TypedResults.Created($"/api/providers/{id}", s.Providers().Single(p => p.Id == id));
         }).WithName("AddProvider");
         providers.MapPut("/{id:int}", (int id, ProviderInput input, ReferenceStore s) =>
         {
-            s.UpdateProvider(new ProviderRow(id, input.Name, input.Code, input.Notes, input.NoBalancing));
+            s.UpdateProvider(new ProviderRow(id, input.Name, input.ShortName, input.Notes, input.NoBalancing));
             return TypedResults.NoContent();
         }).WithName("UpdateProvider");
         providers.MapDelete("/{id:int}", (int id, ReferenceStore s) => { s.DeleteProvider(id); return TypedResults.NoContent(); })

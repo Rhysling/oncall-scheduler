@@ -64,16 +64,28 @@ public class ReferenceStoreTests
     }
 
     [Fact]
-    public void Provider_names_and_codes_are_unique_ignoring_case()
+    public void Provider_names_and_short_names_are_unique_ignoring_case()
     {
         using var t = new TestDb();
-        var alpha = t.Reference.AddProvider("Alpha", "ALP");
+        var alpha = t.Reference.AddProvider("Alpha", "Alp");
         var bravo = t.Reference.AddProvider("Bravo", "BRA");
         Assert.Contains("named", Assert.Throws<DuplicateValueException>(() => t.Reference.AddProvider("ALPHA", "AX")).Message);
-        Assert.Contains("\"ALP\" (Alpha)", Assert.Throws<DuplicateValueException>(() => t.Reference.AddProvider("Charlie", "alp")).Message);
-        Assert.Throws<DuplicateValueException>(() => t.Reference.UpdateProvider(new ProviderRow(bravo, "Bravo", "Alp", null)));
-        t.Reference.UpdateProvider(new ProviderRow(alpha, "Alpha", "alp", null)); // its own code: fine, and upper-cased
-        Assert.Equal("ALP", t.Reference.Providers().Single(p => p.Id == alpha).Code);
+        Assert.Contains("short name \"Alp\" (Alpha)",
+            Assert.Throws<DuplicateValueException>(() => t.Reference.AddProvider("Charlie", "ALP")).Message);
+        Assert.Throws<DuplicateValueException>(() => t.Reference.UpdateProvider(new ProviderRow(bravo, "Bravo", "alp", null)));
+        t.Reference.UpdateProvider(new ProviderRow(alpha, "Alpha", " alp ", null)); // its own short name: fine; trimmed, case kept
+        Assert.Equal("alp", t.Reference.Providers().Single(p => p.Id == alpha).ShortName);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(" ")]
+    [InlineData("A")]
+    [InlineData("Abcdefghijklm")]
+    public void Provider_short_names_must_be_2_to_12_characters(string shortName)
+    {
+        using var t = new TestDb();
+        Assert.Throws<ArgumentException>(() => t.Reference.AddProvider("Alpha", shortName));
     }
 
     [Theory]
@@ -81,11 +93,27 @@ public class ReferenceStoreTests
     [InlineData(" ")]
     [InlineData("A")]
     [InlineData("ABCDEF")]
-    public void Codes_must_be_2_to_5_characters(string code)
+    public void Facility_codes_must_be_2_to_5_characters(string code)
     {
         using var t = new TestDb();
-        Assert.Throws<ArgumentException>(() => t.Reference.AddProvider("Alpha", code));
         Assert.Throws<ArgumentException>(() => t.Reference.AddFacility("North", code));
+    }
+
+    [Fact]
+    public void Provider_short_names_keep_their_case_and_the_database_enforces_the_rules_too()
+    {
+        using var t = new TestDb();
+        var id = t.Reference.AddProvider("Smith, Jane", "  JSmith  ");
+        Assert.Equal("JSmith", t.Reference.Providers().Single(p => p.Id == id).ShortName);
+
+        // Straight SQL, bypassing the store: the triggers and unique index still refuse bad short names.
+        using var s = t.Db.Open();
+        s.Execute("INSERT INTO provider (name, short_name) VALUES ('Baker', 'Dr Baker 123')"); // 12, mixed case: fine
+        Assert.Throws<SqliteException>(() => s.Execute("INSERT INTO provider (name, short_name) VALUES ('Lopes', 'L')"));
+        Assert.Throws<SqliteException>(() => s.Execute("INSERT INTO provider (name) VALUES ('Lopes')"));
+        Assert.Throws<SqliteException>(() => s.Execute("INSERT INTO provider (name, short_name) VALUES ('Lopes', 'jsmith')")); // taken
+        Assert.Throws<SqliteException>(() => s.Execute("INSERT INTO provider (name, short_name) VALUES ('Lopes', ' Lopes')"));
+        Assert.Throws<SqliteException>(() => s.Execute("UPDATE provider SET short_name = 'Thirteen char' WHERE name = 'Baker'"));
     }
 
     [Fact]

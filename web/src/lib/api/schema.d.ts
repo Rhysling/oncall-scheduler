@@ -824,7 +824,7 @@ export interface components {
         };
         ProviderInput: {
             name: string;
-            code: string;
+            shortName: string;
             notes: null | string;
             /** @default false */
             noBalancing: boolean;
@@ -833,7 +833,7 @@ export interface components {
             /** Format: int32 */
             id: number;
             name: string;
-            code: string;
+            shortName: string;
             notes: null | string;
             /** @default false */
             noBalancing: boolean;

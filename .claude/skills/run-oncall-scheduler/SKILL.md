@@ -82,7 +82,7 @@ after 10 s (`wait`: 60 s). Screenshots land in `$RUN/shots/<name>.png` (on this 
 | command | does |
 |---|---|
 | `login` | signs in through the login page (env `ONCALL_USER` / `ONCALL_PASSWORD`, default admin / admin) |
-| `seed` | sample data via the API: 11 providers (codes ADA…KHA), North/South/East/West + Old Mill (closed 2026-06-30), Ito active from 2027-01-15, Chen avoids Mondays (weekly rule), MLK Day 2027-01-18, Adams prefers 2027-01-05. Skipped if providers exist |
+| `seed` | sample data via the API: 11 providers (short names DrAdams…DrKhan), North/South/East/West + Old Mill (closed 2026-06-30), Ito active from 2027-01-15, Chen avoids Mondays (weekly rule), MLK Day 2027-01-18, Adams prefers 2027-01-05. Skipped if providers exist |
 | `nav <path>` | go to a page and wait for the network to go quiet |
 | `wait <target>` | wait until the target exists |
 | `click <target>` / `check <target>` | click / tick, then wait for the requests it starts |
@@ -100,7 +100,7 @@ Targets: `label=<name>`, `role=<role>:<exact name>`, `text=<text>`, or a CSS sel
 `section:nth-of-type(2) button` = the second rule type's Add button on /rules). `label=` tries an exact
 accessible name, then a control inside a `<label>` whose text starts with the words, then "contains".
 Grid cells have names like `Dr Chen, Jan 4, 2027` (date grid) and `Dr Adams at North` (facility
-grid): full provider name, not the code.
+grid): full provider name, not the short name.
 
 **Quote `select`/`fill` targets that contain spaces:** `select "label=Kept apart from" Dr Chen`.
 Unquoted, the first word is the target and the rest is the value. (`click`, `wait`, `text` and `value`

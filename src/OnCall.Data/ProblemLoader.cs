@@ -28,7 +28,7 @@ public sealed class ProblemLoader(Db db)
         var providers = reference.Providers()
             .Where(p => !fteByProvider[p.Id].Any()
                         || fteByProvider[p.Id].Any(x => x.FtePercent > 0 && x.From <= last && (x.To is null || x.To >= lookBack)))
-            .Select(p => new Provider(p.Id, p.Name, p.Code, p.NoBalancing))
+            .Select(p => new Provider(p.Id, p.Name, p.ShortName, p.NoBalancing))
             .ToList();
         var providerIds = providers.Select(p => p.Id).ToHashSet();
 

@@ -90,8 +90,9 @@
 	<h2>Import past coverage</h2>
 	<p class="small">
 		A CSV file with a header row naming the columns <code>date</code>, <code>facility</code> and
-		<code>provider</code> (any order), then one row per facility and day. Facilities and providers
-		can be given by code or name; dates as <code>2026-03-14</code> or <code>3/14/2026</code>.
+		<code>provider</code> (any order), then one row per facility and day. Facilities can be given by
+		code or name, providers by short name or name; dates as <code>2026-03-14</code> or
+		<code>3/14/2026</code>.
 	</p>
 	<pre class="example">date,facility,provider
 2026-01-01,NOR,ADA

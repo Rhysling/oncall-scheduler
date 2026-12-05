@@ -10,7 +10,7 @@ public class ProblemLoaderTests
     /// <summary>Writes a sample problem into an empty database. Ids come out 1..n in order, matching the sample.</summary>
     private static void Seed(TestDb t, ScheduleProblem p)
     {
-        foreach (var provider in p.Providers) Assert.Equal(provider.Id, t.Reference.AddProvider(provider.Name, provider.Code));
+        foreach (var provider in p.Providers) Assert.Equal(provider.Id, t.Reference.AddProvider(provider.Name, provider.ShortName));
         foreach (var facility in p.Facilities) Assert.Equal(facility.Id, t.Reference.AddFacility(facility.Name, facility.Code));
         foreach (var group in p.FtePeriods.GroupBy(x => x.ProviderId)) t.Reference.SetFtePeriods(group.Key, group);
         foreach (var ((providerId, date), value) in p.DatePreferences) t.Preferences.SetDatePreference(providerId, date, value);

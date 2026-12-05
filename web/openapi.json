@@ -2520,7 +2520,7 @@
       "ProviderInput": {
         "required": [
           "name",
-          "code",
+          "shortName",
           "notes"
         ],
         "type": "object",
@@ -2528,7 +2528,7 @@
           "name": {
             "type": "string"
           },
-          "code": {
+          "shortName": {
             "type": "string"
           },
           "notes": {
@@ -2547,7 +2547,7 @@
         "required": [
           "id",
           "name",
-          "code",
+          "shortName",
           "notes"
         ],
         "type": "object",
@@ -2559,7 +2559,7 @@
           "name": {
             "type": "string"
           },
-          "code": {
+          "shortName": {
             "type": "string"
           },
           "notes": {

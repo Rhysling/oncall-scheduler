@@ -1,18 +1,18 @@
 namespace OnCall.Domain;
 
-/// <param name="Code">Short abbreviation (see <see cref="EntityCode"/>), unique among providers.</param>
+/// <param name="ShortName">Short name (see <see cref="ProviderShortName"/>), unique among providers.</param>
 /// <param name="NoBalancing">
 /// A "no balancing" provider (NBTP): left out of every balancing rule, assigned only to slots with an affirmative
 /// preference and no negative one, and placed before everyone else (see <see cref="ScheduleProblem.IsAffirmative"/>).
 /// </param>
-public sealed record Provider(int Id, string Name, string Code, bool NoBalancing = false);
+public sealed record Provider(int Id, string Name, string ShortName, bool NoBalancing = false);
 
 /// <param name="Code">Short abbreviation (see <see cref="EntityCode"/>), unique among facilities.</param>
 public sealed record Facility(int Id, string Name, string Code);
 
 /// <summary>
-/// The short code that identifies a provider or facility: 2–5 characters after trimming, required, and unique
-/// among providers (or among facilities). Codes are stored in upper case: <see cref="Normalize"/> converts them.
+/// The short code that identifies a facility: 2–5 characters after trimming, required, and unique among
+/// facilities. Codes are stored in upper case: <see cref="Normalize"/> converts them.
 /// </summary>
 public static class EntityCode
 {
@@ -34,6 +34,33 @@ public static class EntityCode
         Problem(code) is { } problem ? throw new ArgumentException(problem) : code!.Trim().ToUpperInvariant();
 
     /// <summary>Codes are compared ignoring case (they are stored upper case, but input may not be).</summary>
+    public static readonly StringComparer Comparer = StringComparer.OrdinalIgnoreCase;
+}
+
+/// <summary>
+/// The short name that identifies a provider where space is short: 2–12 characters after trimming, required, and
+/// unique among providers ignoring case. It keeps the case it was typed in: <see cref="Normalize"/> only trims.
+/// </summary>
+public static class ProviderShortName
+{
+    public const int MinLength = 2;
+    public const int MaxLength = 12;
+
+    /// <summary>Why <paramref name="shortName"/> is not a valid short name, or null when it is.</summary>
+    public static string? Problem(string? shortName)
+    {
+        var trimmed = shortName?.Trim() ?? "";
+        if (trimmed.Length == 0) return "Short name is required.";
+        if (trimmed.Length is < MinLength or > MaxLength)
+            return $"Short name must be {MinLength}–{MaxLength} characters (\"{trimmed}\" has {trimmed.Length}).";
+        return null;
+    }
+
+    /// <summary>The trimmed short name; throws <see cref="ArgumentException"/> when it is not valid.</summary>
+    public static string Normalize(string? shortName) =>
+        Problem(shortName) is { } problem ? throw new ArgumentException(problem) : shortName!.Trim();
+
+    /// <summary>Short names are unique ignoring case: "Smith" and "smith" can't both be used.</summary>
     public static readonly StringComparer Comparer = StringComparer.OrdinalIgnoreCase;
 }
 

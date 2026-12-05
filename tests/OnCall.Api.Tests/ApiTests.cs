@@ -64,18 +64,18 @@ public class ReferenceApiTests
         using var factory = new ApiFactory();
         var client = await factory.LoggedInClient();
 
-        var created = await (await client.Post("/api/providers", new ProviderInput(" Alpha ", " al ", null))).Read<ProviderRow>();
-        Assert.Equal(("Alpha", "AL"), (created.Name, created.Code)); // trimmed and upper-cased
+        var created = await (await client.Post("/api/providers", new ProviderInput(" Alpha ", " Al ", null))).Read<ProviderRow>();
+        Assert.Equal(("Alpha", "Al"), (created.Name, created.ShortName)); // trimmed, case kept
         Assert.Equal(HttpStatusCode.Conflict, (await client.Post("/api/providers", new ProviderInput("alpha", "AX", null))).StatusCode);
-        var sameCode = await client.Post("/api/providers", new ProviderInput("Bravo", "al", null));
-        Assert.Equal(HttpStatusCode.Conflict, sameCode.StatusCode);
-        Assert.Contains("already uses the code", await sameCode.Content.ReadAsStringAsync());
+        var sameShortName = await client.Post("/api/providers", new ProviderInput("Bravo", "AL", null));
+        Assert.Equal(HttpStatusCode.Conflict, sameShortName.StatusCode);
+        Assert.Contains("already uses the short name", await sameShortName.Content.ReadAsStringAsync());
         Assert.Equal(HttpStatusCode.BadRequest, (await client.Post("/api/providers", new ProviderInput(" ", "BR", null))).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await client.Post("/api/providers", new ProviderInput("Bravo", "B", null))).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await client.Post("/api/providers", new ProviderInput("Bravo", "BRAVO1", null))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.Post("/api/providers", new ProviderInput("Bravo", "Bravo-Charlie", null))).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await client.Put("/api/providers/999", new ProviderInput("X", "XX", null))).StatusCode);
-        Assert.Equal(HttpStatusCode.NoContent, (await client.Put($"/api/providers/{created.Id}", new ProviderInput("Alpha", "alx", null))).StatusCode);
-        Assert.Equal("ALX", (await (await client.GetAsync("/api/providers")).Read<List<ProviderRow>>()).Single().Code); // edits too
+        Assert.Equal(HttpStatusCode.NoContent, (await client.Put($"/api/providers/{created.Id}", new ProviderInput("Alpha", "AlphaDoc12", null))).StatusCode);
+        Assert.Equal("AlphaDoc12", (await (await client.GetAsync("/api/providers")).Read<List<ProviderRow>>()).Single().ShortName); // edits too
 
         await client.Put($"/api/providers/{created.Id}/fte-periods", new[] { new FtePeriodDto(new(2026, 1, 1), null, 50) });
         var fte = await (await client.GetAsync($"/api/providers/{created.Id}/fte-periods")).Read<List<FtePeriodDto>>();
@@ -160,17 +160,17 @@ public class HistoryImportTests
     }
 
     [Fact]
-    public async Task Rows_can_use_codes_and_a_value_that_is_one_code_and_another_name_is_refused()
+    public async Task Rows_can_use_short_names_and_codes_and_a_value_that_is_one_short_name_and_another_name_is_refused()
     {
         using var factory = new ApiFactory();
         var client = await Seeded(factory);
         var codes = "date,facility,provider\n2026-01-01,nor,js\n2026-01-02,North,BRA\n";
         Assert.Equal(2, (await (await Import(client, codes, dryRun: true)).Read<ImportResult>()).Rows);
 
-        // A provider named "Bra" makes "BRA" ambiguous: Bravo's code, Bra's name.
+        // A provider named "Bra" makes "BRA" ambiguous: Bravo's short name, Bra's name.
         await client.Post("/api/providers", new ProviderInput("Bra", "BR", null));
         var result = await (await Import(client, codes, dryRun: true)).Read<ImportResult>();
-        Assert.Contains("one provider's code and another's name", Assert.Single(result.Errors).Message);
+        Assert.Contains("one provider's short name and another's name", Assert.Single(result.Errors).Message);
     }
 
     [Fact]

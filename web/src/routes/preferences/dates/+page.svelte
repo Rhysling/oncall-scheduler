@@ -215,7 +215,7 @@
 					<tr>
 						<th>Day</th>
 						{#each data.providers as p (p.id)}
-							<th title={p.name}><span class="code">{p.code}</span></th>
+							<th title={p.name}><span class="short-name">{p.shortName}</span></th>
 						{/each}
 					</tr>
 				</thead>
