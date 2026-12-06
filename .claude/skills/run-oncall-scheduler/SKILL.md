@@ -95,6 +95,9 @@ after 10 s (`wait`: 60 s). Screenshots land in `$RUN/shots/<name>.png` (on this 
 | `shot <name> [full]` | screenshot (`full` = whole page) |
 | `errors` | browser console errors so far |
 | `sleep <ms>` | pause |
+| `viewport <w> <h>` | resize the window (default 1500×1000); smaller makes wide grids overflow |
+| `scroll <target> <x> <y>` | scroll a scroll box (e.g. `.grid-wrap`), or `window`, to x, y pixels |
+| `box <target>` | an element's top/bottom/width and its scrollable content size, plus the window size |
 
 Targets: `label=<name>`, `role=<role>:<exact name>`, `text=<text>`, or a CSS selector (e.g.
 `section:nth-of-type(2) button` = the second rule type's Add button on /rules). `label=` tries an exact
@@ -140,6 +143,11 @@ cd web && npm run check && npm test && npm run lint
 ```
 
 ## Gotchas
+
+- **The user's own servers may already be on 5293/5173.** Then your API and Vite exit at once
+  ("address in use" / `vite:command-lock`) while the readiness check still passes, and `login` as
+  admin / admin times out. Don't stop their servers: drive theirs (real dev database, see above) and
+  make no edits, or ask.
 
 - **The `errors` command always shows one or two `401 (Unauthorized)`.** That is the layout's
   `/api/auth/me` check before sign-in. Anything else is real.

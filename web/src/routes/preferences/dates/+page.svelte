@@ -28,6 +28,10 @@
 	let gridVersion = $state(0); // bumped to redraw the selects after a failed edit
 
 	const days = $derived(monthDays(data.ym.year, data.ym.month));
+	/** Grid columns, left to right by short name (the headings show short names). */
+	const columns = $derived(
+		[...data.providers].sort((a, b) => a.shortName.localeCompare(b.shortName))
+	);
 	const holidays = $derived(new Map(data.holidays.map((h) => [h.date, h.name])));
 
 	/** True when the provider has FTE above 0 on the date (no FTE periods at all means always active). */
@@ -148,6 +152,26 @@
 		});
 	}
 
+	/**
+	 * Caps the grid's scroll box so, with the page scrolled to the top, it ends just above the
+	 * bottom of the viewport. Re-measured when the window or anything above the grid changes size.
+	 */
+	function fitToViewport(el: HTMLElement) {
+		const fit = () => {
+			const top = el.getBoundingClientRect().top + window.scrollY;
+			const margin = 16;
+			el.style.maxHeight = `${Math.max(240, window.innerHeight - top - margin)}px`;
+		};
+		fit();
+		const observer = new ResizeObserver(fit);
+		observer.observe(document.body);
+		window.addEventListener('resize', fit);
+		return () => {
+			observer.disconnect();
+			window.removeEventListener('resize', fit);
+		};
+	}
+
 	function goMonth(n: number) {
 		goto(`/preferences/dates?month=${formatYearMonth(addMonths(data.ym, n))}`);
 	}
@@ -208,13 +232,13 @@
 {#if data.providers.length === 0}
 	<p class="muted">Add providers first.</p>
 {:else}
-	<div class="grid-wrap">
+	<div class="grid-wrap" {@attach fitToViewport}>
 		{#key gridVersion}
 			<table class="grid">
 				<thead>
 					<tr>
-						<th>Day</th>
-						{#each data.providers as p (p.id)}
+						<th class="pin">Day</th>
+						{#each columns as p (p.id)}
 							<th title={p.name}><span class="short-name">{p.shortName}</span></th>
 						{/each}
 					</tr>
@@ -222,11 +246,11 @@
 				<tbody>
 					{#each days as date (date)}
 						<tr class:weekend={isWeekend(date)} class:holiday={holidays.has(date)}>
-							<th scope="row" class="day" title={holidays.get(date)}>
+							<th scope="row" class="day pin" title={holidays.get(date)}>
 								{dayLabel(date)}
 								{#if holidays.has(date)}<span class="hol">H</span>{/if}
 							</th>
-							{#each data.providers as p (p.id)}
+							{#each columns as p (p.id)}
 								{@const entered = entries.get(key(p.id, date))}
 								{@const rule = entered == null ? ruleText(p.id, date) : null}
 								{@const active = isActive(p.id, date)}
@@ -252,8 +276,8 @@
 				<tfoot>
 					{#each [['forbidden', 'Forbidden'], ['avoid', 'Avoid'], ['prefer', 'Prefer'], ['must', 'Must']] as const as [k, label] (k)}
 						<tr>
-							<th scope="row" class="small">{label}</th>
-							{#each data.providers as p (p.id)}
+							<th scope="row" class="small pin">{label}</th>
+							{#each columns as p (p.id)}
 								<td class="num small">{totals.get(p.id)?.[k] || ''}</td>
 							{/each}
 						</tr>
@@ -304,20 +328,54 @@
 		margin: 0.5rem 0 0;
 	}
 
+	/* The scroll box: its height is set by fitToViewport; the width never exceeds the page. */
 	.grid-wrap {
-		overflow-x: auto;
+		overflow: auto;
+		max-width: 100%;
+		width: fit-content;
+		border: 1px solid var(--border);
+	}
+
+	/* Separate borders, drawn right and bottom only, so pinned cells keep theirs while scrolling
+	   (collapsed borders belong to the table and scroll away). The wrapper draws the outer edge. */
+	.grid {
+		border-collapse: separate;
+		border-spacing: 0;
 	}
 
 	.grid th,
 	.grid td {
 		padding: 0.15rem 0.25rem;
+		border: none;
+		border-right: 1px solid var(--border);
+		border-bottom: 1px solid var(--border);
 	}
 
+	/* :global so Svelte keeps these structural selectors (it pruned the scoped versions). */
+	.grid :global(tr > :last-child) {
+		border-right: none;
+	}
+
+	.grid :global(tfoot tr:last-child > *) {
+		border-bottom: none;
+	}
+
+	/* Pinned header row and day column; the corner cell sits above both. */
 	.grid thead th {
 		text-align: center;
 		position: sticky;
 		top: 0;
+		z-index: 2;
+	}
+
+	.grid .pin {
+		position: sticky;
+		left: 0;
 		z-index: 1;
+	}
+
+	.grid thead .pin {
+		z-index: 3;
 	}
 
 	.grid .day {

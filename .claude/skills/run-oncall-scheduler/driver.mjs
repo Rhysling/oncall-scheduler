@@ -142,7 +142,26 @@ const commands = {
 	texts: async (selector) => (await page.locator(selector).allInnerTexts()).map((t) => t.replace(/\s+/g, ' ').trim()).join(' | '),
 	get: async (path) => JSON.stringify(await api('GET', path)),
 	errors: async () => (errors.length ? errors.join('\n  ') : 'none'),
-	sleep: async (ms) => (await page.waitForTimeout(Number(ms)), 'ok')
+	sleep: async (ms) => (await page.waitForTimeout(Number(ms)), 'ok'),
+	// Resize the browser window: viewport 1000 700
+	viewport: async (rest) => {
+		const [width, height] = rest.split(/\s+/).map(Number);
+		return (await page.setViewportSize({ width, height }), await page.waitForTimeout(100), 'ok');
+	},
+	// Scroll a scroll box to x, y pixels (the page itself: window): scroll .grid-wrap 400 600
+	scroll: async (rest) => {
+		const [target, xy] = split(rest);
+		const [x, y] = xy.split(/\s+/).map(Number);
+		if (target === 'window') await page.evaluate(([x, y]) => window.scrollTo(x, y), [x, y]);
+		else await (await find(target)).evaluate((el, [x, y]) => el.scrollTo(x, y), [x, y]);
+		return (await page.waitForTimeout(100), 'ok');
+	},
+	// Size of an element's box and of its scrollable content: box .grid-wrap
+	box: async (target) =>
+		(await find(target)).evaluate((el) => {
+			const r = el.getBoundingClientRect();
+			return `top ${Math.round(r.top)} bottom ${Math.round(r.bottom)} width ${Math.round(r.width)} (content ${el.scrollWidth}x${el.scrollHeight}, window ${innerWidth}x${innerHeight})`;
+		})
 };
 
 function parse(line) {
