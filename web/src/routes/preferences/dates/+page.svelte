@@ -28,9 +28,14 @@
 	let gridVersion = $state(0); // bumped to redraw the selects after a failed edit
 
 	const days = $derived(monthDays(data.ym.year, data.ym.month));
-	/** Grid columns, left to right by short name (the headings show short names). */
+	/**
+	 * Grid columns, left to right by short name (the headings show short names). A provider not
+	 * active on any day of the month has no column.
+	 */
 	const columns = $derived(
-		[...data.providers].sort((a, b) => a.shortName.localeCompare(b.shortName))
+		data.providers
+			.filter((p) => days.some((d) => isActive(p.id, d)))
+			.sort((a, b) => a.shortName.localeCompare(b.shortName))
 	);
 	const holidays = $derived(new Map(data.holidays.map((h) => [h.date, h.name])));
 
@@ -45,7 +50,7 @@
 
 	function ruleText(providerId: number, date: string): string | null {
 		const rule = weeklyRuleFor(data.rules, providerId, date);
-		return rule ? `${dateLevelLabel(rule.preference!)} (weekly rule)` : null;
+		return rule ? dateLevelLabel(rule.preference!) : null;
 	}
 
 	/** The preference the solver will use: the entry, else the weekly rule, else Neutral. */
@@ -57,7 +62,7 @@
 		);
 	}
 
-	const levelClass = (v: number) => (v < 0 ? `neg${-v}` : v > 0 ? `pos${v}` : '');
+	const levelClass = (v: number) => (v < 0 ? `neg${-v}` : v > 0 ? `pos${v}` : 'neutral');
 
 	/** Effective preferences (entries and weekly rules) per provider this month, for the totals rows. */
 	const totals = $derived.by(() => {
@@ -192,8 +197,8 @@
 
 <p class="muted small">
 	Forbidden and Must are hard rules; the others are weighed against fairness. A date with no entry
-	uses the provider’s weekly rule, if any, shown in italics. Choosing Neutral on such a date
-	overrides the rule for that date only.
+	uses the provider’s weekly rule, if any, shown in italics (hover for details). Choosing Neutral on
+	such a date overrides the rule for that date only.
 </p>
 
 {#if error}<p class="error" role="alert">{error}</p>{/if}
@@ -231,6 +236,8 @@
 
 {#if data.providers.length === 0}
 	<p class="muted">Add providers first.</p>
+{:else if columns.length === 0}
+	<p class="muted">No provider is active in {monthName(data.ym)}.</p>
 {:else}
 	<div class="grid-wrap" {@attach fitToViewport}>
 		{#key gridVersion}
@@ -258,12 +265,13 @@
 									<select
 										class={levelClass(effective(p.id, date))}
 										class:inherited={rule != null}
+										title={rule != null ? `${rule} (weekly rule)` : undefined}
 										aria-label="{p.name}, {shortDate(date)}"
 										value={entered == null ? '' : String(entered)}
 										disabled={busy}
 										onchange={(e) => setCell(p.id, date, e.currentTarget.value)}
 									>
-										<option value="">{rule ?? '·'}</option>
+										<option value="">{rule ?? ''}</option>
 										{#each DATE_LEVELS as l (l.value)}
 											<option value={String(l.value)} title={l.hint}>{l.label}</option>
 										{/each}
@@ -328,10 +336,11 @@
 		margin: 0.5rem 0 0;
 	}
 
-	/* The scroll box: its height is set by fitToViewport; the width never exceeds the page. */
+	/* The scroll box: its height is set by fitToViewport. It may run past the page's 1400px cap,
+	   up to the window's right edge (less the page padding and a scrollbar). */
 	.grid-wrap {
 		overflow: auto;
-		max-width: 100%;
+		max-width: calc(100vw - 2.5rem - 17px);
 		width: fit-content;
 		border: 1px solid var(--border);
 	}
@@ -402,17 +411,22 @@
 	.grid td.inactive {
 		background: repeating-linear-gradient(
 			-45deg,
-			#f2f3f5,
-			#f2f3f5 6px,
-			#e9ebee 6px,
-			#e9ebee 12px
+			#eceef1,
+			#eceef1 5px,
+			#d5d9df 5px,
+			#d5d9df 10px
 		) !important;
 	}
 
+	/* Let the hatching show through a cell with no preference. */
+	.grid td.inactive select.neutral {
+		background: transparent;
+	}
+
 	.grid select {
-		width: 7.5rem;
+		width: 7rem;
 		padding: 0.1rem 0.2rem;
-		font-size: 0.85rem;
+		font-size: 0.8rem;
 		color: var(--muted);
 	}
 

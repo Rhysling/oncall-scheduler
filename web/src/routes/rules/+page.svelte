@@ -321,8 +321,13 @@
 							<td>{text}</td>
 							<td>
 								{#if rule.type === 'DayOfWeek'}
-									<span class="muted small">
-										{Math.abs(rule.preference ?? 0) === 3 ? 'Hard' : 'Soft'}
+									{@const hard = Math.abs(rule.preference ?? 0) === 3}
+									<span
+										class="badge"
+										class:bad={hard}
+										title="Set by the weekly rule's preference; weighed like a date preference"
+									>
+										{hard ? 'Hard' : 'Soft'}
 									</span>
 								{:else}
 									<span class="badge" class:bad={rule.strength === 'Hard'}>{rule.strength}</span>
