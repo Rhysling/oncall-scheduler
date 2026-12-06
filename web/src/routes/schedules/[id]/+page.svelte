@@ -347,6 +347,7 @@
 	{#if canMoveToHistory}
 		<button onclick={moveToHistory} disabled={busy}>Move to history</button>
 	{/if}
+	<a href="/schedules/print?id={schedule.id}" target="_blank" rel="noopener">Print view</a>
 	<label class="row small muted">
 		<input type="checkbox" bind:checked={showBackups} /> Show backups
 	</label>

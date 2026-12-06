@@ -35,7 +35,8 @@
 	<title>OnCall Scheduler</title>
 </svelte:head>
 
-{#if data.user}
+<!-- The printable schedules open in their own window: no navigation there. -->
+{#if data.user && !page.url.pathname.startsWith('/schedules/print')}
 	<header>
 		<a class="brand" href="/">OnCall Scheduler</a>
 		<nav aria-label="Main">

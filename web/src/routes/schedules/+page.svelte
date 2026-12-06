@@ -12,6 +12,9 @@
 	let elapsed = $state(0);
 	let outcome = $state<SolveOutcome | null>(null);
 	let error = $state('');
+	// The month range for the print view: the six months up to the one shown, until changed.
+	let printFrom = $derived(formatYearMonth(addMonths(data.ym, -5)));
+	let printTo = $derived(formatYearMonth(data.ym));
 
 	const published = $derived(data.schedules.find((s) => s.status === 'Published'));
 	/** A month recorded as history is done: no new drafts. */
@@ -105,7 +108,9 @@
 {:else}
 	<table>
 		<thead>
-			<tr><th>Name</th><th>Status</th><th>Created</th><th>Published</th><th>To history</th></tr>
+			<tr>
+				<th>Name</th><th>Status</th><th>Created</th><th>Published</th><th>To history</th><th></th>
+			</tr>
 		</thead>
 		<tbody>
 			{#each data.schedules as s (s.id)}
@@ -123,11 +128,28 @@
 					<td>{when(s.createdAt)}</td>
 					<td>{s.publishedAt ? when(s.publishedAt) : ''}</td>
 					<td>{s.historyAt ? when(s.historyAt) : ''}</td>
+					<td>
+						<a href="/schedules/print?id={s.id}" target="_blank" rel="noopener">Print view</a>
+					</td>
 				</tr>
 			{/each}
 		</tbody>
 	</table>
 {/if}
+
+<h2>Print several months</h2>
+<form class="row card" action="/schedules/print" target="_blank" rel="noopener">
+	<label class="row">
+		From <input type="month" name="from" required bind:value={printFrom} />
+	</label>
+	<label class="row">
+		To <input type="month" name="to" required bind:value={printTo} min={printFrom} />
+	</label>
+	<button type="submit">Open print view</button>
+	<span class="muted small">
+		The published or history schedule of each month, one page per month. Drafts are left out.
+	</span>
+</form>
 
 {#if data.runs.length > 0}
 	<h2>Solver runs</h2>
