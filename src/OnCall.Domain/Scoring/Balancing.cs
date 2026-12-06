@@ -44,10 +44,17 @@ public sealed record BalanceRow(int ProviderId, int Count, int TargetTenths, int
 /// provider covers one only together with its host, so a day covering both counts once, through the host.
 ///
 /// Cost of a rule = weight × (sum of all providers' deviations + the largest deviation), in tenths of a day.
+/// The largest is taken over providers active this month only (<see cref="CountsForLargest"/>): a provider who has
+/// left still has a deviation from history in the window, but nothing this month can change it, and as the largest
+/// it would take the extra push away from the providers still working.
 /// </summary>
 public static class Balancing
 {
     public const int Scale = 10;
+
+    /// <summary>Whether a provider's deviation can be the largest one: they are active on some day of the month.</summary>
+    public static bool CountsForLargest(ScheduleProblem problem, int providerId) =>
+        problem.Days.Any(d => problem.IsActive(providerId, d));
 
     public static IReadOnlyList<BalanceRule> ActiveRules(ScheduleProblem problem)
     {

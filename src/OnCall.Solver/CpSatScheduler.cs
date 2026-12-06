@@ -225,7 +225,7 @@ public static partial class CpSatScheduler
             var targets = Balancing.Targets(problem, rule, placed);
             if (targets.Count == 0) continue;
             var matchingDays = days.Where(d => Balancing.Matches(problem, rule.Filter, d)).ToList();
-            var deviations = new List<IntVar>();
+            var deviations = new List<IntVar>(); // of providers active this month: the largest is counted again
             long maxUpper = 0;
             foreach (var t in targets)
             {
@@ -236,12 +236,14 @@ public static partial class CpSatScheduler
                 count.Add(Balancing.Scale * t.HistoryCount - t.TargetTenths);
 
                 var upper = Balancing.Scale * (t.HistoryCount + matchingDays.Count) + t.TargetTenths;
-                maxUpper = Math.Max(maxUpper, upper);
                 var dev = model.NewIntVar(0, upper, $"dev_{rule.Name}_p{t.ProviderId}");
                 model.AddAbsEquality(dev, count);
-                deviations.Add(dev);
                 objective.AddTerm(dev, rule.Weight);
+                if (!Balancing.CountsForLargest(problem, t.ProviderId)) continue;
+                maxUpper = Math.Max(maxUpper, upper);
+                deviations.Add(dev);
             }
+            if (deviations.Count == 0) continue;
             var worst = model.NewIntVar(0, maxUpper, $"maxdev_{rule.Name}");
             model.AddMaxEquality(worst, deviations);
             objective.AddTerm(worst, rule.Weight);

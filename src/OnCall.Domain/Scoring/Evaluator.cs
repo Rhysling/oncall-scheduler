@@ -142,7 +142,8 @@ public static class Evaluator
                     $"{P(a.ProviderId)} is assigned on {a.Date:yyyy-MM-dd}, which they asked to avoid (preference {problem.DatePreferenceOf(a.ProviderId, a.Date)}{Why(a.ProviderId, a.Date)})."));
         }
 
-        // Balancing: one item per provider off their fair share, plus one for the largest deviation (counted again).
+        // Balancing: one item per provider off their fair share, plus one for the largest deviation among the
+        // providers active this month (counted again).
         foreach (var rule in Balancing.ActiveRules(problem))
         {
             var rows = Balancing.Measure(problem, rule, valid);
@@ -155,8 +156,8 @@ public static class Evaluator
             foreach (var r in rows.Where(r => r.DeviationTenths > 0))
                 costs.Add(new(rule.Name, r.ProviderId, null, null, rule.Weight * r.DeviationTenths, Line(r) + "."));
 
-            var worst = rows.MaxBy(r => r.DeviationTenths)!;
-            if (worst.DeviationTenths > 0)
+            var worst = rows.Where(r => Balancing.CountsForLargest(problem, r.ProviderId)).MaxBy(r => r.DeviationTenths);
+            if (worst is { DeviationTenths: > 0 })
                 costs.Add(new(rule.Name, worst.ProviderId, null, null, rule.Weight * worst.DeviationTenths,
                     $"Largest deviation, counted again: {Line(worst)}."));
         }

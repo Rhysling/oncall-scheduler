@@ -114,6 +114,29 @@ public class BalancingTests
     }
 
     [Fact]
+    public void A_provider_who_has_left_is_not_counted_as_the_largest_deviation()
+    {
+        // Charlie left at the end of January after working all of it; Alpha and Bravo alternate in February.
+        var jan = Enumerable.Range(1, 31).Select(d => new Assignment(10, new DateOnly(2027, 1, d), 3)).ToList();
+        var p = new ScheduleProblem
+        {
+            Year = 2027,
+            Month = 2,
+            Providers = [new(1, "Alpha", "ALP"), new(2, "Bravo", "BRA"), new(3, "Charlie", "CHA")],
+            Facilities = [new(10, "North", "NOR")],
+            FtePeriods = [new FtePeriod(3, new(2026, 1, 1), new(2027, 1, 31), 100)],
+            History = jan,
+            HistoryStartsOn = new(2027, 1, 1),
+        };
+        var r = Evaluator.Evaluate(p, Alternating(p));
+
+        var rolling = r.Costs.Where(c => c.Rule == Rules.BalanceTotalRolling).ToList();
+        Assert.Contains(rolling, c => c.ProviderId == 3 && !c.Description.StartsWith("Largest")); // still scored
+        var largest = Assert.Single(rolling, c => c.Description.StartsWith("Largest"));
+        Assert.NotEqual(3, largest.ProviderId);
+    }
+
+    [Fact]
     public void Friday_holiday_counts_as_both_holiday_and_weekend()
     {
         var friday = new DateOnly(2027, 2, 5);

@@ -28,6 +28,29 @@ public class CpSatSchedulerTests
         Assert.Equal(result.ObjectiveValue, eval.TotalCost);
     }
 
+    [Fact]
+    public void A_provider_who_has_left_is_left_out_of_the_largest_deviation_and_the_objective_still_matches()
+    {
+        // Charlie worked all of January and left; his rolling deviation is fixed and would otherwise be the largest.
+        var problem = new ScheduleProblem
+        {
+            Year = 2027,
+            Month = 2,
+            Providers = [new(1, "Alpha", "ALP"), new(2, "Bravo", "BRA"), new(3, "Charlie", "CHA")],
+            Facilities = [new(10, "North", "NOR")],
+            FtePeriods = [new FtePeriod(3, new(2026, 1, 1), new(2027, 1, 31), 100)],
+            History = Enumerable.Range(1, 31).Select(d => new Assignment(10, new DateOnly(2027, 1, d), 3)).ToList(),
+            HistoryStartsOn = new(2027, 1, 1),
+        };
+        var result = CpSatScheduler.Solve(problem, Options);
+
+        Assert.Equal(SolveStatus.Optimal, result.Status);
+        var eval = Evaluator.Evaluate(problem, result.Assignments);
+        Assert.Empty(eval.Violations);
+        Assert.Equal(result.ObjectiveValue, eval.TotalCost);
+        Assert.DoesNotContain(eval.Costs, c => c.ProviderId == 3 && c.Description.StartsWith("Largest"));
+    }
+
     private static ScheduleProblem TwoProviders(Dictionary<(int, DateOnly), int>? datePrefs = null,
         Dictionary<(int, int), int>? facilityPrefs = null) => new()
     {

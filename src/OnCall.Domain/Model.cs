@@ -117,7 +117,7 @@ public static class CalendarRules
 /// <summary>
 /// Objective weights. Integers, because CP-SAT needs integer coefficients.
 /// Preference weights are per preference level. Balance weights are per tenth of a day of deviation from a
-/// provider's fair share (so 4 means 40 per whole day), applied to the sum of all deviations plus the largest one.
+/// provider's fair share (so 4 means 40 per whole day), applied to the sum of all deviations plus the largest one (among providers active that month).
 /// Weekend weights are per handoff (provider change at a facility Fri→Sat or Sat→Sun) and per back-to-back pair.
 /// AdHocRule is per strength level per occurrence of a soft ad hoc rule (Mild = 1×, Strong = 2×).
 /// A weight of 0 switches the rule off.
