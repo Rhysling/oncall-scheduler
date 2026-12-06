@@ -186,26 +186,6 @@ public sealed class ScheduleProblem
         return _noBalancing.Contains(providerId);
     }
 
-    /// <summary>
-    /// True when the slot is exempt from the one-facility-a-day rule: a no-balancing provider at a facility they
-    /// prefer (4–5). Every other slot counts toward the provider's one facility that day, except that a no-balancing
-    /// provider's pinned slots may exceed it (<see cref="IsOverbooked"/>).
-    /// </summary>
-    public bool IsExtraFacility(int providerId, int facilityId) =>
-        IsNoBalancing(providerId) && FacilityPreferenceOf(providerId, facilityId) > FacilityPreference.Default;
-
-    /// <summary>
-    /// The one-facility-a-day rule for a provider's assignments on one date. A balanced provider covers at most one
-    /// facility. A no-balancing provider covers at most one facility apart from <see cref="IsExtraFacility"/> ones,
-    /// unless all of those are pinned (a hand edit pins).
-    /// </summary>
-    public bool IsOverbooked(int providerId, DateOnly date, IReadOnlyCollection<int> facilityIds)
-    {
-        var counted = facilityIds.Where(f => !IsExtraFacility(providerId, f)).ToList();
-        if (counted.Count <= 1) return false;
-        return !IsNoBalancing(providerId) || counted.Any(f => !IsPinned(providerId, f, date));
-    }
-
     /// <summary>Providers that balancing rules apply to: everyone except no-balancing providers.</summary>
     public IEnumerable<Provider> BalancedProviders => Providers.Where(p => !p.NoBalancing);
 

@@ -185,19 +185,6 @@ public class HistoryImportTests
         Assert.Contains(result.Errors, e => e.Message.Contains("different provider"));
         Assert.Contains(result.Errors, e => e.Message.Contains("covers 2 facilities"));
     }
-
-    [Fact]
-    public async Task A_no_balancing_provider_may_cover_several_facilities_a_day()
-    {
-        using var factory = new ApiFactory();
-        var client = await Seeded(factory);
-        await client.Post("/api/facilities", new FacilityInput("South", "SOU", null, null, null));
-        await client.Post("/api/providers", new ProviderInput("Nolan", "NOL", null, NoBalancing: true));
-        var csv = "date,facility,provider\n2026-01-01,North,NOL\n2026-01-01,South,NOL\n";
-        var result = await (await Import(client, csv)).Read<ImportResult>();
-        Assert.Empty(result.Errors);
-        Assert.Equal(2, result.Imported);
-    }
 }
 
 public class SettingsApiTests

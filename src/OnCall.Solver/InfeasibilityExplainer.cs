@@ -49,14 +49,12 @@ public sealed record Conflict(IReadOnlyList<ConflictItem> Items)
 /// Explains why no schedule exists. Builds a feasibility-only model where each administrator-entered hard rule
 /// is switched on by its own assumption literal, asks CP-SAT for a set of assumptions that is infeasible,
 /// shrinks it to a minimal set by deletion, then sets those rules aside and looks for further conflicts.
-/// The two structural rules (one provider per facility-day, one facility per provider-day, with the no-balancing
-/// exception) always hold.
+/// The two structural rules (one provider per facility-day, one facility per provider-day) always hold.
 /// </summary>
 public static class InfeasibilityExplainer
 {
     public const string StructuralNote =
-        "Each facility has at most one provider per day, and each provider covers at most one facility per day. " +
-        "A no-balancing provider may also cover facilities they prefer, and slots pinned to them.";
+        "Each facility has at most one provider per day, and each provider covers at most one facility per day.";
 
     public static IReadOnlyList<Conflict> Explain(ScheduleProblem problem, int maxConflicts = 5, double timeLimitSeconds = 10)
     {
@@ -96,14 +94,8 @@ public static class InfeasibilityExplainer
         foreach (var p in problem.Providers)
         foreach (var d in days)
         {
-            // A no-balancing provider's preferred facilities don't count, and their pinned slots may exceed one
-            // (ScheduleProblem.IsOverbooked); pins are switchable below, but their exemption here is not.
-            var counted = problem.Facilities
-                .Where(f => x.ContainsKey((p.Id, f.Id, d)) && !problem.IsExtraFacility(p.Id, f.Id)).ToList();
-            var free = counted.Where(f => !p.NoBalancing || !problem.IsPinned(p.Id, f.Id, d))
-                .Select(f => (ILiteral)x[(p.Id, f.Id, d)]).ToList();
-            if (counted.Count > free.Count) foreach (var v in free) model.AddBoolOr([v.Not()]);
-            else if (free.Count > 1) model.AddAtMostOne(free);
+            var vars = ProviderDay(p.Id, d).Cast<ILiteral>().ToList();
+            if (vars.Count > 1) model.AddAtMostOne(vars);
         }
 
         // Coverage needed.
@@ -174,21 +166,7 @@ public static class InfeasibilityExplainer
         }
 
         // Hard ad hoc rules: one switch per rule (per provider for consecutive-day rules that cover everyone).
-        // 1 when the provider works that day: a no-balancing provider may cover several facilities on one day.
-        var workingCache = new Dictionary<(int, DateOnly), LinearExpr>();
-        LinearExpr Working(int providerId, DateOnly d)
-        {
-            if (workingCache.TryGetValue((providerId, d), out var cached)) return cached;
-            var vars = ProviderDay(providerId, d);
-            LinearExpr result = LinearExpr.Sum(vars);
-            if (vars.Count > 1 && problem.IsNoBalancing(providerId))
-            {
-                var any = model.NewBoolVar($"works_p{providerId}_{d:yyyyMMdd}");
-                model.AddMaxEquality(any, vars);
-                result = any;
-            }
-            return workingCache[(providerId, d)] = result;
-        }
+        LinearExpr Working(int providerId, DateOnly d) => LinearExpr.Sum(ProviderDay(providerId, d));
         var adHocGuards = new Dictionary<(int RuleId, int? ProviderId), BoolVar>();
         BoolVar AdHocGuard(AdHocCheck check, int? providerId, ConflictKind kind, string text)
         {
@@ -219,7 +197,7 @@ public static class InfeasibilityExplainer
                 {
                     var g = AdHocGuard(c, c.ProviderId, ConflictKind.ConsecutiveDays,
                         $"{providers[c.ProviderId]} may work at most {c.Consecutive.MaxDays} days in a row");
-                    model.Add(LinearExpr.Sum(c.CurrentDays.Select(d => Working(c.ProviderId, d))) <= c.Consecutive.MaxDays - c.HistoryWorked)
+                    model.Add(LinearExpr.Sum(c.CurrentDays.SelectMany(d => ProviderDay(c.ProviderId, d))) <= c.Consecutive.MaxDays - c.HistoryWorked)
                         .OnlyEnforceIf(g);
                     break;
                 }
@@ -228,7 +206,7 @@ public static class InfeasibilityExplainer
                     var range = $"{c.Limit.MinDays?.ToString() ?? "0"}–{c.Limit.MaxDays?.ToString() ?? "any"}";
                     var g = AdHocGuard(c, c.Limit.ProviderId, ConflictKind.MonthlyLimit,
                         $"{providers[c.Limit.ProviderId]} must have {range} days in {problem.FirstDay:MMM yyyy}");
-                    var count = LinearExpr.Sum(days.Select(d => Working(c.Limit.ProviderId, d)));
+                    var count = LinearExpr.Sum(days.SelectMany(d => ProviderDay(c.Limit.ProviderId, d)));
                     if (c.Limit.MaxDays is { } max) model.Add(count <= max).OnlyEnforceIf(g);
                     if (c.Limit.MinDays is { } min) model.Add(count >= min).OnlyEnforceIf(g);
                     break;

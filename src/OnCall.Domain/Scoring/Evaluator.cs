@@ -96,10 +96,8 @@ public static class Evaluator
         {
             var assigned = byProviderDay[(p.Id, d)].ToList();
             var pref = problem.DatePreferenceOf(p.Id, d);
-            if (problem.IsOverbooked(p.Id, d, assigned.Select(a => a.FacilityId).ToList()))
-                violations.Add(new(Rules.ProviderDoubleBooked, p.NoBalancing
-                    ? $"{P(p.Id)} (no balancing) is assigned to {assigned.Count} facilities on {d:yyyy-MM-dd}; beyond one, only facilities they prefer or pinned slots are allowed."
-                    : $"{P(p.Id)} is assigned to {assigned.Count} facilities on {d:yyyy-MM-dd}."));
+            if (assigned.Count > 1)
+                violations.Add(new(Rules.ProviderDoubleBooked, $"{P(p.Id)} is assigned to {assigned.Count} facilities on {d:yyyy-MM-dd}."));
             if (assigned.Count > 0 && !problem.IsActive(p.Id, d))
                 violations.Add(new(Rules.ProviderInactive, $"{P(p.Id)} is assigned on {d:yyyy-MM-dd} but is not active then (outside their FTE periods)."));
             if (assigned.Count > 0 && pref == DatePreference.Forbidden)

@@ -71,43 +71,6 @@ public class NoBalancingSolverTests
     }
 
     [Fact]
-    public void Nbtp_covers_every_preferred_facility_on_the_same_day()
-    {
-        var p = Problem(facilityPrefs: new() { [(7, 10)] = 4, [(7, 11)] = 5 });
-        var r = SolveChecked(p);
-        Assert.Equal(56, Of(r, 7).Count); // both facilities, all 28 days
-    }
-
-    [Fact]
-    public void A_preferred_date_adds_one_facility_beside_the_preferred_ones()
-    {
-        // Prefers F10 every day and Mondays: on a Monday, F10 plus one of F11 and F12.
-        var mondays = new AdHocRule[] { new DayOfWeekRule(7, new HashSet<DayOfWeek> { DayOfWeek.Monday }, DatePreference.Prefer) { Id = 1 } };
-        var p = Problem(facilities: 3, facilityPrefs: new() { [(7, 10)] = 4 }, rules: mondays);
-        var mine = Of(SolveChecked(p), 7);
-        Assert.Equal(28 + 4, mine.Count);
-        Assert.All(mine.GroupBy(a => a.Date), g => Assert.Equal(g.Key.DayOfWeek == DayOfWeek.Monday ? 2 : 1, g.Count()));
-    }
-
-    [Fact]
-    public void Pins_may_put_an_nbtp_on_several_facilities_a_day()
-    {
-        var p = Problem(facilities: 3, pins: [new Assignment(10, Feb3, 7), new Assignment(11, Feb3, 7)]);
-        var mine = Of(SolveChecked(p), 7);
-        Assert.Equal([10, 11], mine.Select(a => a.FacilityId).Order());
-    }
-
-    [Fact]
-    public void Monthly_limit_counts_days_not_facilities()
-    {
-        var p = Problem(facilityPrefs: new() { [(7, 10)] = 4, [(7, 11)] = 4 },
-            rules: [new MonthlyLimitRule(7, null, 10, RuleStrength.Hard) { Id = 1 }]);
-        var mine = Of(SolveChecked(p), 7);
-        Assert.Equal(10, mine.Select(a => a.Date).Distinct().Count());
-        Assert.Equal(20, mine.Count);
-    }
-
-    [Fact]
     public void Nbtps_have_no_weekend_handoff_or_back_to_back_costs()
     {
         // Every weekend at F10 is the NBTP's on Fridays only: handoffs Fri → Sat and back-to-back weekends galore.

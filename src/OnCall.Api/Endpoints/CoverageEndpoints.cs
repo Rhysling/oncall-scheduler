@@ -38,7 +38,7 @@ public static class CoverageEndpoints
             using var reader = new StreamReader(request.Body);
             var text = await reader.ReadToEndAsync();
 
-            var providers = reference.Providers().Select(p => (p.Id, p.Name, p.ShortName, p.NoBalancing)).ToList();
+            var providers = reference.Providers().Select(p => (p.Id, p.Name, p.ShortName)).ToList();
             var facilities = reference.Facilities().Select(f => (f.Id, f.Name, f.Code)).ToList();
             var (rows, errors) = HistoryCsv.Parse(text, providers, facilities);
             DateOnly? from = rows.Count > 0 ? rows.Min(r => r.Date) : null;
