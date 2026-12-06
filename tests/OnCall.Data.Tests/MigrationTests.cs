@@ -5,6 +5,18 @@ namespace OnCall.Data.Tests;
 public class MigrationTests
 {
     [Fact]
+    public void Migrate_puts_the_database_in_WAL_mode()
+    {
+        // WAL in development and production alike (Litestream requires it on Fly.io).
+        using var t = new TestDb(migrate: false);
+
+        Migrator.Migrate(t.Db);
+
+        using var check = t.Db.Open();
+        Assert.Equal("wal", check.Scalar<string>("PRAGMA journal_mode"));
+    }
+
+    [Fact]
     public void Entity_codes_migration_gives_existing_rows_unique_codes()
     {
         // A database at version 1, with rows from before codes existed.

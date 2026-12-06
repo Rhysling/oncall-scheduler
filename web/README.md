@@ -39,7 +39,7 @@ npm run lint    # Prettier
 npm run build   # static site in build/
 ```
 
-The API serves whatever is in its `wwwroot`, with `index.html` as the fallback for client-side routes. The deployment
+The API serves whatever is in its `wwwroot`, with `index.html` as the fallback for client-side routes. The Dockerfile
 build copies `build/` there.
 
 ## Layout

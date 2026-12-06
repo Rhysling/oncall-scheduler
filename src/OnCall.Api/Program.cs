@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.DataProtection;
 using OnCall.Api;
 using OnCall.Api.Auth;
 using OnCall.Api.Endpoints;
@@ -35,6 +36,11 @@ builder.Services.AddSingleton<ScheduleService>();
 builder.Services.AddSingleton<UserStore>();
 // Creates the first administrator when there are no users yet (below, after migrating).
 var bootstrap = builder.Configuration.GetSection("Auth").Get<BootstrapAdmin>() ?? new BootstrapAdmin();
+
+// Keys that sign the auth cookie. On Fly.io they live on the volume (DataProtection:KeysPath = /data/keys),
+// so a redeploy doesn't sign everyone out. Locally the default per-user key store is fine.
+if (builder.Configuration["DataProtection:KeysPath"] is { Length: > 0 } keysPath)
+    builder.Services.AddDataProtection().PersistKeysToFileSystem(new DirectoryInfo(keysPath));
 
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
     .AddCookie(o =>

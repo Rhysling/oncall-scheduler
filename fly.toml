@@ -1,0 +1,37 @@
+# Fly.io: one machine, one volume for SQLite at /data. See docs/deployment.md.
+app = "oncall-scheduler"
+primary_region = "ord"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  ASPNETCORE_ENVIRONMENT = "Production"
+  # Fly's proxy terminates TLS; trust its X-Forwarded-Proto so the auth cookie is marked Secure.
+  ASPNETCORE_FORWARDEDHEADERS_ENABLED = "true"
+  Database__Path = "/data/oncall.db"
+  DataProtection__KeysPath = "/data/keys"
+
+[mounts]
+  source = "oncall_data"
+  destination = "/data"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  # Always on: no cold starts. (auto_stop_machines = "stop" with min_machines_running = 0 would save money but
+  # leave a few seconds' delay after a quiet spell.)
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [[http_service.checks]]
+    method = "GET"
+    path = "/"
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "20s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "1gb"

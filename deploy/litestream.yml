@@ -1,0 +1,10 @@
+# Litestream: continuous SQLite backup to a Fly Tigris bucket.
+# BUCKET_NAME, AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY are set as Fly secrets by `fly storage create`.
+dbs:
+  - path: /data/oncall.db
+    replica:
+      type: s3
+      bucket: ${BUCKET_NAME}
+      path: oncall.db
+      endpoint: https://fly.storage.tigris.dev
+      region: auto
