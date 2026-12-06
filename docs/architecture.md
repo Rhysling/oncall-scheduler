@@ -1,10 +1,10 @@
 # OnCall Scheduler — Architecture & Decisions
 
-Status: draft, 2026-12-04; no-balancing providers added 2026-12-05. Sources: [preliminary-plan.md](preliminary-plan.md), [preliminary-plan-answers.md](preliminary-plan-answers.md), and the "Provider Scheduling Modification" request (2026-12-05).
+Status: draft, 2026-12-04; no-balancing providers added 2026-12-05; NBTPs on several facilities a day 2026-12-06. Sources: [preliminary-plan.md](preliminary-plan.md), [preliminary-plan-answers.md](preliminary-plan-answers.md), and the "Provider Scheduling Modification" request (2026-12-05).
 
 ## 1. Requirements as understood
 
-- **Unit of coverage:** one calendar day, at one facility, by one provider. Every facility needs exactly one provider on each day it requires coverage. A facility can be marked as not needing coverage on particular dates. A provider covers at most one facility per day.
+- **Unit of coverage:** one calendar day, at one facility, by one provider. Every facility needs exactly one provider on each day it requires coverage. A facility can be marked as not needing coverage on particular dates. A provider covers at most one facility per day, except a no-balancing provider (below).
 - **Identification:** each provider and each facility has an id, a name, and a short identifier for where space is short.
   - A provider has a **short name**: required, 2–12 characters, kept in the case it was typed (only trimmed). Short names are unique among providers, ignoring case.
   - A facility has a **code**: required, 2–5 characters, and always upper case: whatever is typed or sent to the API is trimmed and converted to upper case on entry and edit. Codes are unique among facilities, ignoring case.
@@ -19,7 +19,8 @@ Status: draft, 2026-12-04; no-balancing providers added 2026-12-05. Sources: [pr
   - is never assigned to a facility-day where any rule gives a negative preference: a date of Avoid, Avoid strongly or Forbidden (including weekly rules), or a facility preference of 2, 1 or Cannot;
   - otherwise is assigned only where a rule gives an affirmative preference: a date of Prefer, Prefer strongly or Must (including weekly rules), **or** a facility preference of 4–5. Either one is enough;
   - takes **every** such slot they can, before anyone else is scheduled. Balanced providers then share the remaining slots as before;
-  - can be placed **by hand** on any date (except a Forbidden one) at a facility they don't dislike (not 2, 1 or Cannot). The hand edit pins the slot, and the pin makes it a requirement for that NBTP.
+  - can be placed **by hand** on any date (except a Forbidden one) at a facility they don't dislike (not 2, 1 or Cannot). The hand edit pins the slot, and the pin makes it a requirement for that NBTP;
+  - may cover **several facilities on one day**: one facility as usual, plus every facility they prefer (4–5) that day, plus any slots pinned to them (a hand edit pins). Imported history may show an NBTP at any number of facilities a day.
 
   Slots covered by NBTPs, and NBTPs themselves, are not part of any balance calculation. See decision 13 and §5.
 - **Part-time providers:** each provider has an FTE percentage, which can change on set effective dates. Balancing targets scale with FTE.
@@ -73,7 +74,7 @@ oncall-scheduler/
    - A cost-free model puts each rule the administrator entered behind its own switch: coverage needed for a facility-day, a Must date, a Forbidden date, a Cannot facility, a day the provider is inactive, a no-balancing provider's rule that they cover only affirmative or pinned slots.
    - CP-SAT reports a set of rules that can't all hold, and deleting rules one at a time shrinks it to the minimum.
    - That conflict's rules are then set aside and the search repeats, up to 5 conflicts, so the administrator sees every independent problem at once.
-   - The structural rules (one provider per facility-day, one facility per provider-day) are always on and are shown as a standing note.
+   - The structural rules (one provider per facility-day, one facility per provider-day, with the NBTP exception) are always on and are shown as a standing note.
 4. **Pinned assignments.** The administrator can pin cells of a draft and re-solve the rest. To the solver, a pin is just another hard constraint.
 5. **History is input.** A run for month M loads earlier months as fixed facts. It uses actual coverage where recorded and the published schedule otherwise. The rolling weekend window, the back-to-back weekend check and holiday balancing use this history, and so do weekends that span two months.
 6. **Ad hoc rules are a fixed set of rule types**, each stored with JSON parameters (`OnCall.Domain.AdHocRules`).
@@ -151,8 +152,9 @@ Variables: `x[p,f,d] ∈ {0,1}`, true when provider p covers facility f on day d
 Hard constraints:
 - ∀ f, d where f requires coverage on d: Σₚ x[p,f,d] = 1 (each facility covered by exactly one provider); no variables exist for days that don't require coverage
 - p is outside their active dates on d → no variables for p on d
-- ∀ p, d: Σ_f x[p,f,d] ≤ 1 (one facility per provider per day)
-- date `Forbidden` → Σ_f x[p,f,d] = 0; date `Must` → Σ_f x[p,f,d] = 1
+- ∀ p, d: Σ_f x[p,f,d] ≤ 1 (one facility per provider per day). For a no-balancing provider the sum leaves out facilities they prefer (4–5); if any remaining slot that day is pinned, only pinned ones may be used (`ScheduleProblem.IsOverbooked`, which the Evaluator also uses)
+- date `Forbidden` → Σ_f x[p,f,d] = 0; date `Must` → Σ_f x[p,f,d] = 1 (≥ 1 for a no-balancing provider)
+- day-based rules (monthly limits, consecutive days, keep apart, requires, missed preferred dates) count a day an NBTP works at several facilities once: works(p, d) = max_f x[p,f,d]
 - facility `Cannot` → x[p,f,·] = 0
 - pinned cells → x fixed
 - no-balancing provider → no variables on slots that are neither affirmative nor pinned (at a facility they don't dislike); their slots are fixed by stage 1 before the objective below is optimized (decision 14)
@@ -202,7 +204,7 @@ The modification request asked whether the change creates unaddressed logic conf
 - Either is enough: an affirmative date at a facility that isn't disliked, or a facility of 4–5 on a date that isn't disliked.
 
 2. **Must an NBTP take every affirmative slot, or may they only go there?**
-- Every one they can (one facility per day), stronger preferences first. Balanced providers get what is left.
+- Every one they can (one facility per day; extra facilities only as in 7), stronger preferences first. Balanced providers get what is left.
 
 3. **Conflict: a separate first step can take a slot that a balanced provider needs** (their Must date, or the only facility they may cover), leaving step 2 with no solution.
 - Step 1 is a priority stage of one solve: it maximizes NBTP slots while every hard rule for everyone still holds, then step 2 fixes those slots. No false "infeasible".
@@ -215,5 +217,8 @@ The modification request asked whether the change creates unaddressed logic conf
 
 6. **Weekend costs** (decided after review, 2026-12-05). Since an NBTP's weekend days are fixed before the rest is scored, their handoff and back-to-back costs could not change anything.
 - NBTPs are exempt: no cost for a handoff to or from an NBTP, and no back-to-back-weekend cost for an NBTP.
+
+7. **Several facilities a day** (requested 2026-12-06). An NBTP may be assigned to more than one facility on the same day. When should the solver do it?
+- One facility as usual, plus every facility they prefer (4–5): so a preferred date alone gives one facility, and an NBTP who prefers two facilities covers both. Pinned slots (hand edits) may also exceed one. The history import accepts an NBTP at any number of facilities a day. Balanced providers keep one facility a day.
 
 Also settled in implementation, without a separate question (decision 14): the flag is not dated; an NBTP's own date and facility preference costs and credits are still scored (as constants).

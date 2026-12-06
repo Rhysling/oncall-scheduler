@@ -9,17 +9,19 @@ public sealed record CsvError(int Line, string Message);
 /// <summary>
 /// Parses history CSV: a header row naming the columns date, facility and provider (any order, any case), then
 /// one row per covered facility-day. Facilities are matched by code or name, providers by short name or name, ignoring
-/// case. Dates are yyyy-MM-dd or M/d/yyyy. Quoted fields ("Smith, Jane") are supported.
+/// case. Dates are yyyy-MM-dd or M/d/yyyy. Quoted fields ("Smith, Jane") are supported. A provider covers one facility
+/// a day, except a no-balancing provider: history records what happened, so they may cover any number.
 /// </summary>
 public static class HistoryCsv
 {
     private static readonly string[] DateFormats = ["yyyy-MM-dd", "M/d/yyyy", "MM/dd/yyyy"];
 
     public static (List<Assignment> Rows, List<CsvError> Errors) Parse(
-        string text, IReadOnlyList<(int Id, string Name, string ShortName)> providers,
+        string text, IReadOnlyList<(int Id, string Name, string ShortName, bool NoBalancing)> providers,
         IReadOnlyList<(int Id, string Name, string Code)> facilities)
     {
-        var providerIndex = Index(providers);
+        var providerIndex = Index(providers.Select(p => (p.Id, p.Name, p.ShortName)));
+        var noBalancing = providers.Where(p => p.NoBalancing).Select(p => p.Id).ToHashSet();
         var facilityIndex = Index(facilities);
         var providerName = providers.ToDictionary(p => p.Id, p => p.Name);
         var rows = new List<Assignment>();
@@ -63,8 +65,8 @@ public static class HistoryCsv
             rows.Add(new Assignment(facilityId, date, providerId));
         }
 
-        // A provider can't cover two facilities on the same day.
-        foreach (var clash in rows.GroupBy(r => (r.ProviderId, r.Date)).Where(g => g.Count() > 1))
+        // A provider can't cover two facilities on the same day, unless they are a no-balancing provider.
+        foreach (var clash in rows.GroupBy(r => (r.ProviderId, r.Date)).Where(g => g.Count() > 1 && !noBalancing.Contains(g.Key.ProviderId)))
         {
             var name = providerName[clash.Key.ProviderId];
             errors.Add(new CsvError(seen[(clash.First().FacilityId, clash.Key.Date)].Line,

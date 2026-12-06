@@ -172,16 +172,11 @@ public static partial class CpSatScheduler
             if (problem.RequiresCoverage(f.Id, d))
                 model.AddExactlyOne(byFacilityDay[(f.Id, d)]); // empty → infeasible, as it should be
 
-        // Hard: a provider covers at most one facility per day; exactly one on Must dates.
+        // Hard: a provider covers at most one facility per day (exactly one on Must dates); a no-balancing provider
+        // may also cover facilities they prefer and slots pinned to them (ScheduleProblem.IsOverbooked).
         foreach (var p in problem.Providers)
         foreach (var d in days)
-        {
-            var lits = byProviderDay[(p.Id, d)].Cast<ILiteral>().ToList();
-            if (problem.DatePreferenceOf(p.Id, d) == DatePreference.Must)
-                model.AddExactlyOne(lits);
-            else if (lits.Count > 1)
-                model.AddAtMostOne(lits);
-        }
+            AddOneFacilityADay(problem, model, x, p.Id, d);
 
         // Hard: pinned assignments stay. A pin that breaks another hard rule has no variable → infeasible
         // (the explainer then names the pin and the rule it collides with).
@@ -191,11 +186,12 @@ public static partial class CpSatScheduler
             else model.AddBoolOr([]);
         }
 
+        var works = WorksLiterals(problem, model, byProviderDay);
         var objective = LinearExpr.NewBuilder();
         if (!scored)
         {
             // Hard ad hoc rules only; soft terms go to an objective nobody reads.
-            AddAdHocRules(problem, model, byProviderDay, objective);
+            AddAdHocRules(problem, model, byProviderDay, works, objective);
             return new Built(model, x, byProviderDay, objective);
         }
 
@@ -212,7 +208,10 @@ public static partial class CpSatScheduler
             var c = CostModel.MissedPreferredDateCost(problem, p.Id, d);
             if (c == 0) continue;
             objective.Add(c);
-            foreach (var v in byProviderDay[(p.Id, d)]) objective.AddTerm(v, -c);
+            if (!p.NoBalancing)
+                foreach (var v in byProviderDay[(p.Id, d)]) objective.AddTerm(v, -c);
+            else if (works(p.Id, d) is { } w) // may cover several facilities: the day counts once
+                objective.AddTerm(w, -c);
         }
 
         // Balancing: dev_p = |Scale·(history_p + Σ matching x) − target_p| exactly (not just ≥), so the objective
@@ -245,8 +244,66 @@ public static partial class CpSatScheduler
         }
 
         AddWeekendRules(problem, model, x, byProviderDay, objective, placed);
-        AddAdHocRules(problem, model, byProviderDay, objective);
+        AddAdHocRules(problem, model, byProviderDay, works, objective);
         return new Built(model, x, byProviderDay, objective);
+    }
+
+    /// <summary>
+    /// The one-facility-a-day rule for one provider and date (see <see cref="ScheduleProblem.IsOverbooked"/>), plus
+    /// Must: at least one facility (exactly one for a balanced provider).
+    /// </summary>
+    private static void AddOneFacilityADay(ScheduleProblem problem, CpModel model,
+        Dictionary<(int P, int F, DateOnly D), BoolVar> x, int providerId, DateOnly d)
+    {
+        var slots = problem.Facilities.Where(f => x.ContainsKey((providerId, f.Id, d)))
+            .Select(f => (FacilityId: f.Id, Var: x[(providerId, f.Id, d)])).ToList();
+        var nbtp = problem.IsNoBalancing(providerId);
+        if (problem.DatePreferenceOf(providerId, d) == DatePreference.Must)
+        {
+            if (nbtp) model.AddBoolOr(slots.Select(s => (ILiteral)s.Var)); // empty → infeasible, as it should be
+            else { model.AddExactlyOne(slots.Select(s => (ILiteral)s.Var)); return; }
+        }
+
+        var counted = slots.Where(s => !problem.IsExtraFacility(providerId, s.FacilityId)).ToList();
+        if (!nbtp)
+        {
+            if (counted.Count > 1) model.AddAtMostOne(counted.Select(s => (ILiteral)s.Var));
+            return;
+        }
+        // A no-balancing provider: pinned slots may exceed one, but then nothing unpinned may join them.
+        var free = counted.Where(s => !problem.IsPinned(providerId, s.FacilityId, d)).Select(s => (ILiteral)s.Var).ToList();
+        if (counted.Count > free.Count)
+            foreach (var v in free) model.AddBoolOr([v.Not()]);
+        else if (free.Count > 1)
+            model.AddAtMostOne(free);
+    }
+
+    /// <summary>
+    /// works(p, d) as one literal, created on first use: null when the provider cannot work that day at all. Day-based
+    /// rules (missed preferred dates for no-balancing providers, ad hoc rules) use it, so a no-balancing provider at
+    /// several facilities counts the day once.
+    /// </summary>
+    private static Func<int, DateOnly, BoolVar?> WorksLiterals(ScheduleProblem problem, CpModel model,
+        ILookup<(int, DateOnly), BoolVar> byProviderDay)
+    {
+        var cache = new Dictionary<(int, DateOnly), BoolVar?>();
+        return (providerId, d) =>
+        {
+            if (cache.TryGetValue((providerId, d), out var cached)) return cached;
+            var vars = byProviderDay[(providerId, d)].ToList();
+            BoolVar? result = vars.Count switch
+            {
+                0 => null,
+                1 => vars[0],
+                _ => model.NewBoolVar($"works_p{providerId}_{d:yyyyMMdd}"),
+            };
+            if (vars.Count > 1)
+            {
+                if (problem.IsNoBalancing(providerId)) model.AddMaxEquality(result!, vars); // any facility
+                else model.Add(result! == LinearExpr.Sum(vars)); // at most one facility per day
+            }
+            return cache[(providerId, d)] = result;
+        };
     }
 
     /// <summary>

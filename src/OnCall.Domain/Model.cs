@@ -4,6 +4,8 @@ namespace OnCall.Domain;
 /// <param name="NoBalancing">
 /// A "no balancing" provider (NBTP): left out of every balancing rule, assigned only to slots with an affirmative
 /// preference and no negative one, and placed before everyone else (see <see cref="ScheduleProblem.IsAffirmative"/>).
+/// Unlike other providers, they may cover several facilities on one day: any number they prefer, plus one more
+/// (see <see cref="ScheduleProblem.IsOverbooked"/>).
 /// </param>
 public sealed record Provider(int Id, string Name, string ShortName, bool NoBalancing = false);
 

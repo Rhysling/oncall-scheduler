@@ -12,26 +12,18 @@ public static partial class CpSatScheduler
     /// Day-of-week rules need nothing here: they already flow through the date preferences.
     /// </summary>
     private static void AddAdHocRules(ScheduleProblem problem, CpModel model,
-        ILookup<(int, DateOnly), BoolVar> byProviderDay, LinearExprBuilder objective)
+        ILookup<(int, DateOnly), BoolVar> byProviderDay, Func<int, DateOnly, BoolVar?> works, LinearExprBuilder objective)
     {
         var checks = AdHocChecks.For(problem);
         if (checks.Count == 0) return;
 
         // works(p, d) as one literal: null when the provider cannot work that day at all.
-        var worksCache = new Dictionary<(int, DateOnly), BoolVar?>();
-        BoolVar? Works(int providerId, DateOnly d)
-        {
-            if (worksCache.TryGetValue((providerId, d), out var cached)) return cached;
-            var vars = byProviderDay[(providerId, d)].ToList();
-            BoolVar? result = vars.Count switch
-            {
-                0 => null,
-                1 => vars[0],
-                _ => model.NewBoolVar($"works_p{providerId}_{d:yyyyMMdd}"),
-            };
-            if (vars.Count > 1) model.Add(result! == LinearExpr.Sum(vars)); // at most one facility per day
-            return worksCache[(providerId, d)] = result;
-        }
+        BoolVar? Works(int providerId, DateOnly d) => works(providerId, d);
+
+        // The days a provider works: a no-balancing provider may cover several facilities on one day.
+        LinearExpr DaysWorked(int providerId) => problem.IsNoBalancing(providerId)
+            ? LinearExpr.Sum(problem.Days.Select(d => Works(providerId, d)).OfType<BoolVar>())
+            : LinearExpr.Sum(problem.Days.SelectMany(d => byProviderDay[(providerId, d)]));
 
         BoolVar AllOf(IReadOnlyList<ILiteral> literals, string name)
         {
@@ -80,8 +72,7 @@ public static partial class CpSatScheduler
                 }
                 case MonthlyCountCheck c:
                 {
-                    var vars = problem.Days.SelectMany(d => byProviderDay[(c.Limit.ProviderId, d)]).ToList();
-                    var count = LinearExpr.Sum(vars);
+                    var count = DaysWorked(c.Limit.ProviderId);
                     if (hard)
                     {
                         if (c.Limit.MaxDays is { } max) model.Add(count <= max);

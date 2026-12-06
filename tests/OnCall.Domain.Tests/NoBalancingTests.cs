@@ -162,3 +162,58 @@ public class NoBalancingTests
         Assert.All(checks.Where(c => c.Rule.Id == 2), c => Assert.Equal(RuleStrength.Mild, c.Strength));
     }
 }
+
+/// <summary>The one-facility-a-day rule, and how a no-balancing provider may cover more.</summary>
+public class OneFacilityADayTests
+{
+    private static readonly DateOnly Feb1 = new(2027, 2, 1);
+    private const int Nbtp = 3;
+
+    /// <summary>February 2027, three facilities (10–12); the NBTP prefers North (10) and has the given South preference.</summary>
+    private static ScheduleProblem Problem(int southPref = FacilityPreference.Default, IReadOnlyList<Assignment>? pins = null) => new()
+    {
+        Year = 2027,
+        Month = 2,
+        Providers = [new(1, "Alpha", "ALP"), new(2, "Bravo", "BRA"), new(Nbtp, "Nolan", "NOL", NoBalancing: true)],
+        Facilities = [new(10, "North", "NOR"), new(11, "South", "SOU"), new(12, "East", "EAS")],
+        FacilityPreferences = new Dictionary<(int, int), int> { [(Nbtp, 10)] = 4, [(Nbtp, 11)] = southPref, [(1, 10)] = 4 },
+        Pins = pins ?? [],
+    };
+
+    [Theory]
+    [InlineData(1, new[] { 10, 11 }, true)]           // a balanced provider: one facility, even a preferred one
+    [InlineData(Nbtp, new[] { 10, 11 }, false)]       // NBTP: North is preferred, so South is their one facility
+    [InlineData(Nbtp, new[] { 10, 11, 12 }, true)]    // but not South and East
+    [InlineData(Nbtp, new[] { 11 }, false)]
+    public void Overbooked(int providerId, int[] facilities, bool expected) =>
+        Assert.Equal(expected, Problem().IsOverbooked(providerId, Feb1, facilities));
+
+    [Fact]
+    public void Nbtp_may_cover_every_preferred_facility()
+    {
+        Assert.False(Problem(southPref: 5).IsOverbooked(Nbtp, Feb1, [10, 11, 12]));
+    }
+
+    [Fact]
+    public void Pinned_slots_may_exceed_one_facility_but_not_with_an_unpinned_one()
+    {
+        var both = Problem(pins: [new Assignment(11, Feb1, Nbtp), new Assignment(12, Feb1, Nbtp)]);
+        Assert.False(both.IsOverbooked(Nbtp, Feb1, [10, 11, 12]));
+        var one = Problem(pins: [new Assignment(11, Feb1, Nbtp)]);
+        Assert.True(one.IsOverbooked(Nbtp, Feb1, [11, 12]));
+        var balanced = Problem(pins: [new Assignment(11, Feb1, 1), new Assignment(12, Feb1, 1)]);
+        Assert.True(balanced.IsOverbooked(1, Feb1, [11, 12])); // pins don't exempt a balanced provider
+    }
+
+    [Fact]
+    public void Evaluator_reports_double_booking_by_the_same_rule()
+    {
+        var p = Problem();
+        var nbtpTwo = new[] { new Assignment(10, Feb1, Nbtp), new Assignment(11, Feb1, Nbtp) };
+        Assert.DoesNotContain(Evaluator.Evaluate(p, nbtpTwo).Violations, v => v.Rule == Rules.ProviderDoubleBooked);
+        var nbtpThree = nbtpTwo.Append(new Assignment(12, Feb1, Nbtp)).ToList();
+        Assert.Contains(Evaluator.Evaluate(p, nbtpThree).Violations, v => v.Rule == Rules.ProviderDoubleBooked && v.Description.Contains("no balancing"));
+        var balanced = new[] { new Assignment(10, Feb1, 1), new Assignment(11, Feb1, 1) };
+        Assert.Contains(Evaluator.Evaluate(p, balanced).Violations, v => v.Rule == Rules.ProviderDoubleBooked);
+    }
+}
