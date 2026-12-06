@@ -13,7 +13,7 @@ export type FteRange = { from: string; to?: string | null; ftePercent: number };
 export type MonthCoverage = YearMonth & {
 	/** Facility-days that needed coverage: facility open, not closed that day. */
 	needed: number;
-	/** Facility-days with coverage of record (actual or imported, else published). */
+	/** Facility-days with coverage of record (the history or published schedule). */
 	covered: number;
 	/** Needed facility-days with no coverage of record. */
 	missing: number;

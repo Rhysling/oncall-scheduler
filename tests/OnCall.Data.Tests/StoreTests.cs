@@ -315,7 +315,7 @@ public class ScheduleStoreTests
         Assert.Throws<InvalidOperationException>(() => t.Schedules.Publish(second));
         Assert.Throws<SqliteException>(() => t.Schedules.DeleteDraft(first));
         t.Schedules.DeleteDraft(second);
-        Assert.Equal(first, t.Schedules.GetPublished(2027, 2)!.Schedule.Id);
+        Assert.Equal(first, t.Schedules.GetOfRecord(2027, 2)!.Schedule.Id);
     }
 
     [Fact]
@@ -354,34 +354,123 @@ public class ScheduleStoreTests
     }
 }
 
-public class CoverageStoreTests
+public class HistoryScheduleTests
 {
-    [Fact]
-    public void Actual_coverage_overrides_the_published_schedule()
+    private static readonly DateOnly Jan10 = new(2026, 1, 10);
+    private static readonly DateOnly Today = new(2026, 12, 6);
+
+    private static (TestDb T, int A, int B, int F, int G) Seed()
     {
-        using var t = new TestDb();
-        var a = t.Reference.AddProvider("Alpha", "ALP");
-        var b = t.Reference.AddProvider("Bravo", "BRA");
-        var f = t.Reference.AddFacility("North", "NOR");
-        var d1 = new DateOnly(2027, 1, 10);
-        var d2 = d1.AddDays(1);
-
-        var id = t.Schedules.CreateDraft(2027, 1, [new Assignment(f, d1, a), new Assignment(f, d2, a)]);
-        t.Schedules.Publish(id);
-        t.Coverage.RecordActual(f, d2, b, "sick swap");
-
-        Assert.Equal([new Assignment(f, d1, a), new Assignment(f, d2, b)], t.Coverage.CoverageOfRecord(d1, d2));
+        var t = new TestDb();
+        return (t, t.Reference.AddProvider("Alpha", "ALP"), t.Reference.AddProvider("Bravo", "BRA"),
+            t.Reference.AddFacility("North", "NOR"), t.Reference.AddFacility("South", "SOU"));
     }
 
     [Fact]
-    public void Import_loads_history_in_bulk()
+    public void Import_creates_one_history_schedule_per_month_and_feeds_the_coverage_of_record()
     {
-        using var t = new TestDb();
-        var a = t.Reference.AddProvider("Alpha", "ALP");
-        var f = t.Reference.AddFacility("North", "NOR");
+        var (t, a, _, f, _) = Seed();
+        using var _t = t;
         var rows = Enumerable.Range(0, 365).Select(i => new Assignment(f, new DateOnly(2026, 1, 1).AddDays(i), a)).ToList();
-        Assert.Equal(365, t.Coverage.Import(rows));
+
+        var months = t.Schedules.ImportHistory(rows);
+
+        Assert.Equal(12, months.Count);
+        Assert.All(months, m => Assert.True(m.Created));
+        Assert.Equal(365, months.Sum(m => m.Added));
+        Assert.All(t.Schedules.List(2026), s => Assert.Equal(ScheduleStatus.History, s.Status));
         Assert.Equal(365, t.Coverage.CoverageOfRecord(new(2026, 1, 1), new(2026, 12, 31)).Count);
-        Assert.All(t.Coverage.Actuals(new(2026, 1, 1), new(2026, 1, 31)), r => Assert.Equal(CoverageSource.Import, r.Source));
+        var audit = Assert.Single(t.Schedules.AuditTrail(months[0].ScheduleId));
+        Assert.Equal(("import", "Imported 31 rows", (int?)null), (audit.Field, audit.Reason, audit.FacilityId));
+    }
+
+    [Fact]
+    public void A_second_import_adds_to_the_month_skips_rows_already_there_and_fails_on_a_different_provider()
+    {
+        var (t, a, b, f, g) = Seed();
+        using var _t = t;
+        var id = t.Schedules.ImportHistory([new Assignment(f, Jan10, a)]).Single().ScheduleId;
+
+        var second = t.Schedules.ImportHistory([new Assignment(f, Jan10, a), new Assignment(g, Jan10, b)]).Single();
+        Assert.Equal((id, false, 1), (second.ScheduleId, second.Created, second.Added));
+        Assert.Equal(2, t.Schedules.Get(id)!.Slots.Count);
+
+        Assert.Throws<InvalidOperationException>(() => t.Schedules.ImportHistory([new Assignment(f, Jan10.AddDays(1), a), new Assignment(f, Jan10, b)]));
+        Assert.Equal(2, t.Schedules.Get(id)!.Slots.Count); // nothing from the failed import
+        Assert.Equal(2, t.Schedules.AuditTrail(id).Count);
+    }
+
+    [Fact]
+    public void Import_into_a_month_with_a_published_schedule_fails()
+    {
+        var (t, a, _, f, _) = Seed();
+        using var _t = t;
+        t.Schedules.Publish(t.Schedules.CreateDraft(2026, 1, [new Assignment(f, Jan10, a)]));
+        Assert.Throws<InvalidOperationException>(() => t.Schedules.ImportHistory([new Assignment(f, Jan10.AddDays(1), a)]));
+    }
+
+    [Fact]
+    public void A_month_in_history_gets_no_new_drafts_and_nothing_published()
+    {
+        var (t, a, _, f, _) = Seed();
+        using var _t = t;
+        var draft = t.Schedules.CreateDraft(2026, 1, []);
+        var history = t.Schedules.ImportHistory([new Assignment(f, Jan10, a)]).Single().ScheduleId;
+
+        Assert.Throws<InvalidOperationException>(() => t.Schedules.CreateDraft(2026, 1, []));
+        Assert.Throws<InvalidOperationException>(() => t.Schedules.CopyAsDraft(history));
+        Assert.Throws<InvalidOperationException>(() => t.Schedules.Publish(draft));
+        t.Schedules.DeleteDraft(draft); // an older draft can still be deleted
+        Assert.Throws<SqliteException>(() => t.Schedules.DeleteDraft(history));
+    }
+
+    [Fact]
+    public void Moving_to_history_needs_a_published_schedule_for_the_current_month_or_earlier()
+    {
+        var (t, a, _, f, _) = Seed();
+        using var _t = t;
+        var draft = t.Schedules.CreateDraft(2026, 12, [new Assignment(f, new(2026, 12, 1), a)]);
+        Assert.Throws<InvalidOperationException>(() => t.Schedules.MoveToHistory(draft, Today));
+
+        var future = t.Schedules.CreateDraft(2027, 1, []);
+        t.Schedules.Publish(future);
+        Assert.Throws<InvalidOperationException>(() => t.Schedules.MoveToHistory(future, Today));
+
+        t.Schedules.Publish(draft);
+        t.Schedules.MoveToHistory(draft, Today, "admin", "month over");
+        Assert.Equal(ScheduleStatus.History, t.Schedules.Get(draft)!.Schedule.Status);
+        Assert.Throws<InvalidOperationException>(() => t.Schedules.MoveToHistory(draft, Today));
+    }
+
+    [Fact]
+    public void History_keeps_the_published_audit_trail_audits_edits_and_has_no_pins()
+    {
+        var (t, a, b, f, _) = Seed();
+        using var _t = t;
+        var nb = t.Reference.AddProvider("Nobal", "NB");
+        using (var s = t.Db.Open()) s.Execute("UPDATE provider SET no_balancing = 1 WHERE id = $id", ("$id", nb));
+        var id = t.Schedules.CreateDraft(2026, 11, [new Assignment(f, new(2026, 11, 1), a)]);
+        t.Schedules.SetPinned(id, f, new(2026, 11, 1), true);
+        t.Schedules.Publish(id);
+        t.Schedules.SetProvider(id, f, new(2026, 11, 1), b, "admin", "swap");
+
+        t.Schedules.MoveToHistory(id, Today);
+        Assert.False(Assert.Single(t.Schedules.Get(id)!.Slots).Pinned);
+        t.Schedules.SetProvider(id, f, new(2026, 11, 2), nb, "admin", "what happened");
+        Assert.False(t.Schedules.Get(id)!.Slots.Single(x => x.ProviderId == nb).Pinned); // no automatic pin
+        Assert.Throws<InvalidOperationException>(() => t.Schedules.SetPinned(id, f, new(2026, 11, 1), true));
+
+        Assert.Equal(["provider", "history", "provider"], t.Schedules.AuditTrail(id).Select(x => x.Field).ToArray());
+    }
+
+    [Fact]
+    public void The_database_refuses_to_move_a_status_backwards()
+    {
+        var (t, a, _, f, _) = Seed();
+        using var _t = t;
+        var id = t.Schedules.ImportHistory([new Assignment(f, Jan10, a)]).Single().ScheduleId;
+        using var s = t.Db.Open();
+        Assert.Throws<SqliteException>(() => s.Execute("UPDATE schedule SET status = 'Published', published_at = 'x', history_at = NULL WHERE id = $id", ("$id", id)));
+        Assert.Throws<SqliteException>(() => s.Execute("INSERT INTO schedule (year, month, status, history_at) VALUES (2026, 1, 'History', 'x')"));
     }
 }

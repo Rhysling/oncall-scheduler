@@ -27,7 +27,7 @@ public sealed class ScheduleProblem
     public IReadOnlySet<DateOnly> Holidays { get; init; } = new HashSet<DateOnly>();
 
     /// <summary>
-    /// Fixed assignments from earlier months (actual coverage where recorded, otherwise the published schedule).
+    /// Fixed assignments from earlier months: each month's schedule of record (history or published).
     /// Used only for balancing. Assignments by providers not in <see cref="Providers"/> are ignored.
     /// </summary>
     public IReadOnlyList<Assignment> History { get; init; } = [];

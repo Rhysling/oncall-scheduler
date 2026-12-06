@@ -3,14 +3,22 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Data.Sqlite;
 using OnCall.Api.Auth;
 
 namespace OnCall.Api.Tests;
 
-/// <summary>The API in-process (Development environment, so the admin/admin login), on a temporary database.</summary>
+/// <summary>
+/// The API in-process (Development environment, so the admin/admin login), on a temporary database, with the clock
+/// stopped at <see cref="Today"/>.
+/// </summary>
 public sealed class ApiFactory : WebApplicationFactory<Program>
 {
+    /// <summary>The server's today: February 2027 is the current month.</summary>
+    public static readonly DateOnly Today = new(2027, 2, 15);
+
     public string DbPath { get; } = Path.Combine(Path.GetTempPath(), $"oncall-api-test-{Guid.NewGuid():N}.db");
 
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { Converters = { new JsonStringEnumConverter() } };
@@ -19,6 +27,13 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
     {
         builder.UseEnvironment("Development");
         builder.UseSetting("Database:Path", DbPath);
+        builder.ConfigureTestServices(s => s.AddSingleton<TimeProvider>(new FixedTime(Today)));
+    }
+
+    private sealed class FixedTime(DateOnly today) : TimeProvider
+    {
+        public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
+        public override DateTimeOffset GetUtcNow() => new(today.ToDateTime(new TimeOnly(12, 0)), TimeSpan.Zero);
     }
 
     /// <summary>A client already logged in as admin.</summary>

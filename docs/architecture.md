@@ -1,6 +1,6 @@
 # OnCall Scheduler — Architecture & Decisions
 
-Status: draft, 2026-12-04; no-balancing providers added 2026-12-05; linked facilities ("covered with") added 2026-12-06. Sources: [preliminary-plan.md](preliminary-plan.md), [preliminary-plan-answers.md](preliminary-plan-answers.md), the "Provider Scheduling Modification" request (2026-12-05), and the "Multi-Coverage Modification" request (2026-12-06).
+Status: draft, 2026-12-04; no-balancing providers added 2026-12-05; linked facilities ("covered with") and history schedules added 2026-12-06. Sources: [preliminary-plan.md](preliminary-plan.md), [preliminary-plan-answers.md](preliminary-plan-answers.md), the "Provider Scheduling Modification" request (2026-12-05), the "Multi-Coverage Modification" request (2026-12-06), and the "Calendar History Modification" request (2026-12-06).
 
 ## 1. Requirements as understood
 
@@ -35,8 +35,12 @@ Status: draft, 2026-12-04; no-balancing providers added 2026-12-05; linked facil
   - Holidays: balanced over a rolling 12 months.
   - Backup coverage does not count toward any balancing.
 - **Users:** only the administrator for now. Provider self-service may come later, so record who entered each preference.
-- **Go-live history:** before the first run, the administrator enters past assignments: at least 12 months, to cover the holiday window. For the same period they also enter the matching holidays and provider FTE periods, because fair shares are computed from them. There is no cold start. `HistoryStartsOn` is set to the start of that imported period.
-- **Workflow:** generate → review score and explanation → edit by hand → re-score → publish. Every change after publishing is audited. Recorded actual coverage feeds future balancing.
+- **Go-live history:** before the first run, the administrator enters past assignments: at least 12 months, to cover the holiday window. For the same period they also enter the matching holidays and provider FTE periods, because fair shares are computed from them. There is no cold start. `HistoryStartsOn` is set to the start of that imported period. Imported months become **History** schedules (below).
+- **Schedule states:** a month's schedule is **Draft** (being worked on; any number per month), **Published** (the month's schedule), or **History** (a record of past coverage). A month has at most one schedule of record: Published or History.
+  - **History** is not checked against the rules: rules change, and past months were made under the rules of their day. It still counts as history for balancing later months.
+  - A History schedule comes from a history import, or from a Published schedule for the current month or earlier, moved to History by hand. Neither can be undone, and a History schedule is never deleted.
+  - A History schedule can be edited freely. Every change is audited, in the same trail it had while published.
+- **Workflow:** generate → review score and explanation → edit by hand → re-score → publish → (once the month is under way or over) move to history. Every change after publishing is audited. Published and History schedules feed future balancing.
 
 ## 2. Preference scales
 
@@ -81,7 +85,7 @@ oncall-scheduler/
    - That conflict's rules are then set aside and the search repeats, up to 5 conflicts, so the administrator sees every independent problem at once.
    - The structural rules (one provider per facility-day, one facility per provider-day, a host and its linked facility counting as one) are always on and are shown as a standing note. Each linked facility's own rules are behind a switch.
 4. **Pinned assignments.** The administrator can pin cells of a draft and re-solve the rest. To the solver, a pin is just another hard constraint.
-5. **History is input.** A run for month M loads earlier months as fixed facts. It uses actual coverage where recorded and the published schedule otherwise. The rolling weekend window, the back-to-back weekend check and holiday balancing use this history, and so do weekends that span two months.
+5. **History is input.** A run for month M loads earlier months as fixed facts. It uses each month's schedule of record: History or Published. The rolling weekend window, the back-to-back weekend check and holiday balancing use this history, and so do weekends that span two months.
 6. **Ad hoc rules are a fixed set of rule types**, each stored with JSON parameters (`OnCall.Domain.AdHocRules`).
    - **Shared fields:** an id, an optional From/To date range, an Enabled flag and a note.
    - **Strength:** Mild, Strong or Hard. A soft rule costs strength × `AdHocRule` weight (10) per occurrence. A Hard rule is a constraint, and it is included in conflict explanations.
@@ -93,37 +97,37 @@ oncall-scheduler/
    3. `RequiresRule(provider, requiredProvider, strength, weekdays?)`: costs one occurrence for each day the provider works without the required provider. It applies in one direction only.
    4. `ConsecutiveDaysRule(provider?, maxDays, strength)`: costs one occurrence for each day beyond the limit, and streaks continue from history. A null provider means everyone, and a provider's own rule replaces the everyone rule for that provider. The app sets up a default "everyone, 3 days, Mild" rule.
    5. `MonthlyLimitRule(provider, minDays?, maxDays?, strength)`: costs one occurrence for each day outside the range in the month.
-7. **Schedule lifecycle records:** a `SolverRun` stores a snapshot of its inputs plus its settings, so it can be reproduced. A `Schedule` is Draft or Published. `AssignmentChange` is an audit table that only gets new rows. `ActualCoverage` is kept separate from the published schedule.
+7. **Schedule lifecycle records:** a `SolverRun` stores a snapshot of its inputs plus its settings, so it can be reproduced. A `Schedule` is Draft, Published or History (decision 16). `AssignmentChange` is an audit table that only gets new rows. What really happened is recorded by editing the History schedule (the separate `actual_coverage` table was retired in migration 0007).
 8. **Dates** are stored as ISO `TEXT` and read as `DateOnly`. There are no time zones anywhere.
 9. **Deployment:** Fly.io, with a volume for SQLite. Backups go through Litestream (or a scheduled snapshot) to Tigris or S3. The app runs behind cookie login for a single admin account.
 10. **API contract:** ASP.NET publishes OpenAPI, and the TypeScript client for `web/` is generated from it.
 11. **Data layer** (`OnCall.Data`): raw SQL over `Microsoft.Data.Sqlite`.
-    - **Migrations:** numbered scripts embedded as `Migrations/NNNN_name.sql`, applied by `Migrator` and recorded in `schema_version`. Each script is applied once, so later changes go in a new script; a released one is never edited. `0002_entity_codes` added the provider and facility codes and gave existing rows a code: the first three letters of the name in upper case, or `P<id>` / `F<id>` where that is too short or shared. `0003_upper_case_codes` upper-cased any existing codes. `0004_provider_no_balancing` added `provider.no_balancing` (0/1, default 0: existing providers stay balanced). `0005_provider_short_name` renamed `provider.code` to `provider.short_name` (existing codes carry over unchanged), allowing 2–12 characters in any case.
+    - **Migrations:** numbered scripts embedded as `Migrations/NNNN_name.sql`, applied by `Migrator` and recorded in `schema_version`. Each script is applied once, so later changes go in a new script; a released one is never edited. `0002_entity_codes` added the provider and facility codes and gave existing rows a code: the first three letters of the name in upper case, or `P<id>` / `F<id>` where that is too short or shared. `0003_upper_case_codes` upper-cased any existing codes. `0004_provider_no_balancing` added `provider.no_balancing` (0/1, default 0: existing providers stay balanced). `0005_provider_short_name` renamed `provider.code` to `provider.short_name` (existing codes carry over unchanged), allowing 2–12 characters in any case. `0006_facility_covered_with` added linked facilities. `0007_history_schedules` added the History status and rebuilt `schedule` and `assignment_change` (see decision 16); it turns any rows in `actual_coverage` into History schedules, one per month, then drops that table, and stops if such rows fall in a month with a published schedule (constraint `actual_coverage_overlaps_a_published_schedule`), to be resolved by hand. The migrator runs migrations with foreign keys off, so a table others reference can be rebuilt, and checks the keys (`pragma_foreign_key_check`) before each commits.
     - **Stores:** `ReferenceStore`, `PreferenceStore`, `RuleStore`, `SettingsStore`, `ScheduleStore`, `CoverageStore` and `SolverRunStore`, each with its own raw SQL. `ProblemLoader` builds a month's `ScheduleProblem`, and `ProblemSnapshot` saves a run's inputs as JSON.
     - **Rules the database enforces:**
-      - at most one published schedule per month (unique partial index)
-      - a published schedule cannot be deleted or un-published (triggers)
-      - `assignment_change` accepts new rows only (triggers)
+      - at most one schedule of record (Published or History) per month (unique partial index)
+      - only a draft can be deleted, and a status only moves forward: Draft → Published → History, or created as History (triggers)
+      - `assignment_change` accepts new rows only (triggers); a provider or backup change names a facility and date, a whole-schedule entry (`import`, `history`) has neither (CHECK)
       - provider names and short names, and facility names and codes, are unique ignoring case (`COLLATE NOCASE` unique constraint / index)
       - provider short names are 2–12 characters and facility codes 2–5 upper-case characters, with no surrounding spaces (triggers; SQLite cannot add a CHECK to an existing table, and its `upper()` covers ASCII letters only)
       - holidays must fall Monday–Friday (CHECK)
       - every JSON column must be valid JSON (CHECK)
     - **Duplicates:** `ReferenceStore` checks names, short names and codes before writing and throws `DuplicateValueException` with a readable message (for example "Another provider already uses the short name "Baker" (Baker, Tom).").
-    - **History** comes from the `coverage_of_record` view: actual coverage where recorded, otherwise the published schedule. Pre-go-live history is imported into `actual_coverage` with source `import`.
+    - **History** comes from the `coverage_of_record` view: the assignments of each month's Published or History schedule. Pre-go-live history is imported as History schedules (`ScheduleStore.ImportHistory`).
     - **Facilities** have an optional active date range. Days outside it, and individual closure dates, need no coverage.
     - **Loading a month:** `ProblemLoader` reads 12 months back. It leaves out providers inactive throughout that period, and any rule that names them.
     - **Pins:** a pinned slot is a hard rule when re-solving. A pin that clashes with another hard rule is reported as a conflict that names the pin.
 12. **API** (`src/OnCall.Api`): ASP.NET Core minimal APIs under `/api`, described by OpenAPI at `/openapi/v1.json` (Development only) so the SvelteKit client can be generated from it.
     - **Sign-in:** a single admin account. The password is stored as a PBKDF2-SHA256 hash in configuration (`Auth:PasswordHash`); create one with `dotnet run --project src/OnCall.Api -- hash-password`. The session is an HttpOnly, SameSite=Strict cookie. Unauthenticated calls get 401, not a redirect. In Development only, with no hash configured, the login is admin/admin and a warning is logged; elsewhere the app refuses to start without a hash.
-    - **Errors** are ProblemDetails: 404 for an unknown id, 400 for invalid input (including a provider short name that isn't 2–12 characters or a facility code that isn't 2–5), 409 for a name, short name or code already in use or a database constraint (for example, deleting a published schedule).
+    - **Errors** are ProblemDetails: 404 for an unknown id, 400 for invalid input (including a provider short name that isn't 2–12 characters or a facility code that isn't 2–5), 409 for a name, short name or code already in use or a database constraint (for example, deleting a published or history schedule). Actions not allowed in a schedule's state (publishing into a month with history, a draft for a history month, moving a future month to history, a pin in history) are 400.
     - **Endpoint groups:**
       - `auth`: login, logout, me
       - `providers` (with FTE periods; name, `shortName` and notes) and `facilities` (with closures; name, `code` and notes); a provider also has `noBalancing` (optional on input, default false); `holidays`
       - `preferences/dates`, `preferences/facilities`
       - `rules`: the five custom rule types as one flat DTO with a `type` field, checked with the same validation the solver uses
       - `settings`: scoring weights (and their defaults, read-only) and history start date
-      - `coverage`: coverage of record, actual coverage, and CSV history import (`date,facility,provider`; each facility by code or name and each provider by short name or name, all ignoring case (import never creates or changes them); a provider may cover one facility a day, or a host and its linked facility, and a value that is one entity's code or short name and another's name is refused as ambiguous; `dryRun` to check first; all-or-nothing; sets the history start date if it isn't set)
-      - `schedules`: generate, re-solve from a draft (keeps its pins and backups), edit a slot / backup / pin (each edit returns the re-scored schedule with backup warnings), publish, copy, rename, delete a draft, audit trail
+      - `coverage`: coverage of record, and CSV history import (decision 16)
+      - `schedules`: generate, re-solve from a draft (keeps its pins and backups), edit a slot / backup / pin (each edit returns the re-scored schedule with backup warnings), publish, move to history (`POST /schedules/{id}/history`, with an optional reason), copy, rename, delete a draft, audit trail. A History schedule comes back with `evaluation: null` and its `missingDays` instead.
       - `solver-runs`: each run with its inputs saved as JSON
     - **Solving:** one solve at a time (a queue of one). The time limit is 1–120 seconds, default 30. Every run is recorded; a draft is saved when a schedule was found.
     - **Database:** `Database:Path` (default `data/oncall.db` under the app folder). Migrations run at startup.
@@ -134,7 +138,7 @@ oncall-scheduler/
     - **API client:** `openapi-fetch`, typed by `openapi-typescript` from the API's OpenAPI document. `openapi.json` and the generated `schema.d.ts` are committed, so building the UI doesn't need the API running.
     - **Development:** Vite proxies `/api` to the API, so the browser sees one origin and the SameSite=Strict cookie works as in production.
     - **Session:** the root layout loads `/api/auth/me` and sends signed-out users to `/login?next=…`. Page loads wait for that check. A 401 from any other call (an expired session) also goes to sign-in.
-    - **Screens so far:** sign-in; schedules for a month (generate, solver runs); one schedule (day × facility grid with provider, pin and backup per slot; score with plain-language breakdown, hard-rule violations and backup warnings; per-provider days, weekend days and holidays, with no-balancing providers marked "(NB)"; re-solve, copy, rename, publish, delete; audit trail with a reason for changes to a published schedule); providers with FTE periods and a No balancing checkbox (shown as a badge in the list); facilities with open dates and days without coverage; holidays; preferences (date preferences as a day × provider month grid that shows weekly-rule values for dates with no entry, plus a date-range form for vacations; facility preferences as a provider × facility matrix with a count of who can work at each facility); custom rules (one section per rule type, each rule as a sentence with an on/off switch, one add/edit form that shows only the fields the type uses); history (CSV import from a file or pasted text: Check runs the API's dry run and lists problems by line, Import is offered only for the text that passed; checks for the history start date, holidays in the window, and history days outside a provider's FTE periods; needed vs. covered facility-days per month from the history start, or 12 months back if that is earlier, through the current month); settings (each scoring weight with its unit, a live example in points, its default and an Off marker at 0; save, undo, reset to defaults; the history start date, which can be cleared).
+    - **Screens so far:** sign-in; schedules for a month (generate, solver runs); one schedule (day × facility grid with provider, pin and backup per slot; score with plain-language breakdown, hard-rule violations and backup warnings; per-provider days, weekend days and holidays, with no-balancing providers marked "(NB)"; re-solve, copy, rename, publish, move to history, delete; audit trail with a reason for changes to a published or history schedule; a History schedule shows "Not scored" and its missing days, listed and outlined in the grid, instead of the score, and has no pins, re-solve or copy); providers with FTE periods and a No balancing checkbox (shown as a badge in the list); facilities with open dates and days without coverage; holidays; preferences (date preferences as a day × provider month grid that shows weekly-rule values for dates with no entry, plus a date-range form for vacations; facility preferences as a provider × facility matrix with a count of who can work at each facility); custom rules (one section per rule type, each rule as a sentence with an on/off switch, one add/edit form that shows only the fields the type uses); history (CSV import from a file or pasted text: Check runs the API's dry run and lists problems by line, and what the import would do to each month (rows added, facility-days still missing a provider); Import is offered only for the text that passed, and reports the same with a link to each month's History schedule; checks for the history start date, holidays in the window, and history days outside a provider's FTE periods; needed vs. covered facility-days per month from the history start, or 12 months back if that is earlier, through the current month); settings (each scoring weight with its unit, a live example in points, its default and an Off marker at 0; save, undo, reset to defaults; the history start date, which can be cleared).
     - **Facility code fields** upper-case letters as they are typed (`CodeInput`). **Provider short name fields** (`ShortNameInput`) keep the case typed.
     - **Facility codes** appear on the Facilities page, in the schedule grid's column headers, in the facility preferences column headers, and in the "(at …)" hint in a slot's provider list. **Provider short names** appear on the Providers page, as the date preferences grid's column headers, and beside each name in the facility preferences matrix.
     - **Grid cost badges** sum a cell's costs; a net credit (a preferred facility) shows in green.
@@ -159,6 +163,20 @@ oncall-scheduler/
     - **Loading:** `ProblemLoader` also loads the host of a loaded linked facility, even in a month the host is closed throughout (its days then need no coverage).
     - **Hand edits:** `ScheduleStore.SetProvider` on a host carries the linked slot along when it had the host's old provider (removing the host removes it too); a linked slot held by an NBTP stays. The schedule grid offers, in a linked facility's cell, the host's provider ("with NOR") and the NBTPs, and marks a followed cell "via NOR". Per-provider day counts count a double day once.
     - **History import** accepts a provider at a host and its linked facility on the same day, and checks nothing else about links: history records what happened.
+
+16. **History schedules** (`ScheduleStatus.History`, migration 0007):
+    - **Schedule of record:** a month has at most one Published or History schedule; `coverage_of_record` reads both. A month in history gets no new drafts (Generate, Re-solve and Copy are refused) and nothing published; drafts made before it are left to be deleted by hand.
+    - **Not scored:** `ScheduleService.Detail` returns no evaluation for a History schedule. Instead it lists `MissingDays`: facility-days that needed coverage (facility open, not closed that day; a linked facility on days it needs coverage) with no provider. Only the facility calendar is used, none of the rules.
+    - **Edits:** like a published schedule, every provider and backup change is audited with who and an optional reason. A linked facility still follows its host. History has no pins: moving to history clears them, setting one is refused, and placing a no-balancing provider doesn't pin.
+    - **Moving to history** (`ScheduleStore.MoveToHistory`): only a Published schedule, only for the current month or earlier (the server's local date, `TimeProvider`), never undone. The move is an audit entry (`history`), and the trail it had while published continues.
+    - **Import** (`POST /coverage/import`, CSV `date,facility,provider`): each facility by code or name and each provider by short name or name, all ignoring case; import never creates or changes them. A value that is one entity's code or short name and another's name is refused as ambiguous. All or nothing: any error and nothing is imported; `dryRun` checks first. The checks (`HistoryCsv.Parse` and `HistoryCsv.Check`), each reported by line:
+      - every provider and facility exists;
+      - dates are in the current month or earlier;
+      - a facility-day has one provider within the file, and the same provider as any history already recorded for it (a row already recorded is skipped);
+      - a month with a Published schedule takes no import (move it to history first);
+      - with recorded history and the file together, a provider covers one facility a day, or a host and its linked facility.
+
+      Nothing else is checked: no rules, no preferences. Each month becomes a History schedule ("Imported history"), or adds to the one it has, with one `import` audit entry per schedule ("Imported N rows"). The result lists, per month, the rows added and the facility-days still missing a provider (a warning, not an error). The first import sets the history start date if it isn't set.
 
 ## 5. Solver model sketch
 
@@ -249,3 +267,19 @@ The "Multi-Coverage Modification" request: on days when a facility (ABC; in prac
 8. **Hand edits:** the linked cell follows the host; it can be set to an NBTP, or back to the host's provider.
 9. **History import:** accepts the pair as it happened; nothing else is checked.
 10. **Display:** the linked cell shows the host's provider marked "via" the host's code.
+
+## 9. History schedules: questions resolved (2026-12-06)
+
+The "Calendar History Modification" request: a third schedule state, History, for past months that should not be evaluated against today's rules; imports create it; a published schedule for the current month or older can be moved to it; it can be edited without validation, with an audit trail that continues the published one. Questions raised, and the answers given:
+
+1. **Imported coverage and History both record what happened.** `actual_coverage` is retired; imports become History schedules, and Published plus History schedules are the coverage of record.
+2. **One schedule of record per month** (Published or History). No publishing and no new drafts for a month in history; drafts already there are left to be deleted by hand.
+3. **Import into a month that has a History schedule:** adds to it. A row already there is skipped; a different provider for a recorded facility-day fails the import.
+4. **Import into a month that has a Published schedule:** fails.
+5. **One provider at two facilities on a day** (not a host and its linked facility): still refused on import, as a sanity check, including against history already recorded.
+6. **Missing dates:** a facility-day that needed coverage and has no provider. Flagged in the import result (not an error) and on the History schedule itself.
+7. **Deleting or reverting a History schedule:** never.
+8. **Edits to History:** a linked facility still follows its host; backups kept; no pins; the import is one audit entry per schedule.
+9. **Moving to history:** by hand only.
+10. **History still counts for balancing;** only scoring against the current rules is dropped.
+11. **Naming:** the screens keep "schedule" (the request says "Calendar").

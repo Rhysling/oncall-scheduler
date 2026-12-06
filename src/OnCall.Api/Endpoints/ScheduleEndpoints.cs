@@ -10,10 +10,11 @@ public sealed record SlotInput(int? ProviderId, string? Reason);
 public sealed record BackupInput(int? BackupProviderId, string? Reason);
 public sealed record PinInput(bool Pinned);
 public sealed record NameInput(string? Name);
+public sealed record ReasonInput(string? Reason);
 
 /// <summary>
-/// Schedules: generate, re-solve, view with score, edit (each edit returns the re-scored schedule), publish,
-/// audit trail, and solver runs.
+/// Schedules: generate, re-solve, view with score, edit (each edit returns the re-scored schedule), publish, move to
+/// history, audit trail, and solver runs.
 /// </summary>
 public static class ScheduleEndpoints
 {
@@ -53,6 +54,12 @@ public static class ScheduleEndpoints
             s.Publish(id);
             return TypedResults.Ok(svc.Detail(id));
         }).WithName("PublishSchedule");
+        group.MapPost("/{id:int}/history", (int id, ReasonInput input, ScheduleStore s, ScheduleService svc, TimeProvider time,
+            ClaimsPrincipal user) =>
+        {
+            s.MoveToHistory(id, time.Today(), user.Identity?.Name ?? "admin", input.Reason);
+            return TypedResults.Ok(svc.Detail(id));
+        }).WithName("MoveScheduleToHistory");
         group.MapPost("/{id:int}/copy", (int id, NameInput input, ScheduleStore s) =>
         {
             var copy = s.CopyAsDraft(id, input.Name);

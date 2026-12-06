@@ -39,16 +39,23 @@ public static partial class Migrator
             """);
         var current = s.Scalar<long?>("SELECT MAX(version) FROM schema_version") ?? 0;
 
+        // Foreign keys off while migrating (it can't change inside a transaction), so a migration can rebuild a
+        // table that others reference; each migration's keys are checked before it commits.
+        s.Execute("PRAGMA foreign_keys = OFF;");
         var applied = new List<int>();
         foreach (var m in All().Where(m => m.Version > current))
         {
             s.Begin();
             s.Execute(m.Sql);
+            var broken = s.Scalar<long>("SELECT COUNT(*) FROM pragma_foreign_key_check");
+            if (broken > 0)
+                throw new InvalidOperationException($"Migration {m.Version:0000}_{m.Name} leaves {broken} broken foreign key reference(s).");
             s.Execute("INSERT INTO schema_version (version, name, applied_at) VALUES ($v, $n, $t)",
                 ("$v", m.Version), ("$n", m.Name), ("$t", Dates.Now()));
             s.Commit();
             applied.Add(m.Version);
         }
+        s.Execute("PRAGMA foreign_keys = ON;");
         return applied;
     }
 

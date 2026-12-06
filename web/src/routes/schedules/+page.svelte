@@ -14,6 +14,8 @@
 	let error = $state('');
 
 	const published = $derived(data.schedules.find((s) => s.status === 'Published'));
+	/** A month recorded as history is done: no new drafts. */
+	const history = $derived(data.schedules.find((s) => s.status === 'History'));
 
 	function monthHref(ym: YearMonth) {
 		return `/schedules?month=${formatYearMonth(ym)}`;
@@ -68,7 +70,7 @@
 
 <section class="card">
 	<div class="row">
-		<button class="primary" onclick={generate} disabled={solving}>
+		<button class="primary" onclick={generate} disabled={solving || history !== undefined}>
 			{solving ? `Solving… ${elapsed} s` : 'Generate a draft'}
 		</button>
 		<label class="row small muted">
@@ -88,6 +90,10 @@
 		Uses the current providers, preferences, rules and history. Drafts can be edited, re-solved and
 		compared before one is published.
 		{#if published}This month already has a published schedule; a new draft won't replace it.{/if}
+		{#if history}
+			This month is recorded as history, so it can't get a new draft. Edit
+			<a href="/schedules/{history.id}">the history schedule</a> instead.
+		{/if}
 	</p>
 	{#if error}<p class="error" role="alert">{error}</p>{/if}
 	{#if outcome}<SolveOutcomeView {outcome} />{/if}
@@ -99,17 +105,24 @@
 {:else}
 	<table>
 		<thead>
-			<tr><th>Name</th><th>Status</th><th>Created</th><th>Published</th></tr>
+			<tr><th>Name</th><th>Status</th><th>Created</th><th>Published</th><th>To history</th></tr>
 		</thead>
 		<tbody>
 			{#each data.schedules as s (s.id)}
 				<tr>
 					<td><a href="/schedules/{s.id}">{s.name ?? `Schedule #${s.id}`}</a></td>
 					<td>
-						<span class="badge" class:ok={s.status === 'Published'}>{s.status}</span>
+						<span
+							class="badge"
+							class:ok={s.status === 'Published'}
+							class:accent={s.status === 'History'}
+						>
+							{s.status}
+						</span>
 					</td>
 					<td>{when(s.createdAt)}</td>
 					<td>{s.publishedAt ? when(s.publishedAt) : ''}</td>
+					<td>{s.historyAt ? when(s.historyAt) : ''}</td>
 				</tr>
 			{/each}
 		</tbody>

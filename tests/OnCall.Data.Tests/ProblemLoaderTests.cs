@@ -17,7 +17,7 @@ public class ProblemLoaderTests
         foreach (var ((providerId, facilityId), value) in p.FacilityPreferences) t.Preferences.SetFacilityPreference(providerId, facilityId, value);
         foreach (var (facilityId, date) in p.NoCoverageNeeded) t.Reference.SetClosure(facilityId, date);
         foreach (var h in p.Holidays) t.Reference.SetHoliday(h, "holiday");
-        t.Coverage.Import(p.History);
+        t.Schedules.ImportHistory(p.History);
         foreach (var rule in p.AdHocRules) Assert.Equal(rule.Id, t.Rules.Add(rule));
         t.Settings.SetWeights(p.Weights);
     }
@@ -70,7 +70,7 @@ public class ProblemLoaderTests
         using var t = new TestDb();
         var a = t.Reference.AddProvider("Alpha", "ALP");
         var f = t.Reference.AddFacility("North", "NOR");
-        t.Coverage.Import([new Assignment(f, new(2026, 12, 1), a), new Assignment(f, new(2027, 1, 15), a)]);
+        t.Schedules.ImportHistory([new Assignment(f, new(2026, 12, 1), a), new Assignment(f, new(2027, 1, 15), a)]);
         t.Settings.SetHistoryStartsOn(new(2027, 1, 1));
 
         var p = new ProblemLoader(t.Db).Load(2027, 2);

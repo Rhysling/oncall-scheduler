@@ -6,25 +6,29 @@ namespace OnCall.Api;
 
 public sealed record CsvError(int Line, string Message);
 
+/// <summary>A parsed row and the line of the file it came from.</summary>
+public sealed record HistoryRow(int Line, Assignment Assignment);
+
 /// <summary>
 /// Parses history CSV: a header row naming the columns date, facility and provider (any order, any case), then
 /// one row per covered facility-day. Facilities are matched by code or name, providers by short name or name, ignoring
-/// case. Dates are yyyy-MM-dd or M/d/yyyy. Quoted fields ("Smith, Jane") are supported. A provider covers one facility
-/// a day, or a facility and the one covered with it (<paramref name="hostOf"/>: linked facility → host). History
-/// records what happened, so nothing else about linked facilities is checked.
+/// case. Dates are yyyy-MM-dd or M/d/yyyy, in the current month or earlier. Quoted fields ("Smith, Jane") are
+/// supported. Then <see cref="Check"/> compares the rows with the history already recorded. A provider covers one
+/// facility a day, or a facility and the one covered with it (linked facility → host). History records what
+/// happened, so nothing else is checked: no rules, no preferences.
 /// </summary>
 public static class HistoryCsv
 {
     private static readonly string[] DateFormats = ["yyyy-MM-dd", "M/d/yyyy", "MM/dd/yyyy"];
 
-    public static (List<Assignment> Rows, List<CsvError> Errors) Parse(
+    /// <param name="lastDay">The last day history can be for: the end of the current month.</param>
+    public static (List<HistoryRow> Rows, List<CsvError> Errors) Parse(
         string text, IReadOnlyList<(int Id, string Name, string ShortName)> providers,
-        IReadOnlyList<(int Id, string Name, string Code)> facilities, IReadOnlyDictionary<int, int>? hostOf = null)
+        IReadOnlyList<(int Id, string Name, string Code)> facilities, DateOnly lastDay)
     {
         var providerIndex = Index(providers);
         var facilityIndex = Index(facilities);
-        var providerName = providers.ToDictionary(p => p.Id, p => p.Name);
-        var rows = new List<Assignment>();
+        var rows = new List<HistoryRow>();
         var errors = new List<CsvError>();
         var lines = text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
 
@@ -47,6 +51,8 @@ public static class HistoryCsv
             var problems = new List<string>();
             if (!DateOnly.TryParseExact(Field(dateCol), DateFormats, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
                 problems.Add($"'{Field(dateCol)}' is not a date (use yyyy-MM-dd)");
+            else if (date > lastDay)
+                problems.Add($"{date:yyyy-MM-dd} is after the current month; history can only be imported for the current month or earlier");
             var facilityId = Find(facilityIndex, "facility", "code", Field(facilityCol), problems);
             var providerId = Find(providerIndex, "provider", "short name", Field(providerCol), problems);
             if (problems.Count > 0)
@@ -62,19 +68,56 @@ public static class HistoryCsv
                 continue; // an exact duplicate is harmless
             }
             seen[(facilityId, date)] = (providerId, lineNo);
-            rows.Add(new Assignment(facilityId, date, providerId));
+            rows.Add(new HistoryRow(lineNo, new Assignment(facilityId, date, providerId)));
+        }
+        return (rows, errors);
+    }
+
+    /// <summary>
+    /// Checks parsed rows against the record: a month with a published schedule can't take history; a facility-day
+    /// already in history must have the same provider (a matching row is skipped on import); and with history and
+    /// the file together, a provider covers one facility a day, or a facility and the one covered with it.
+    /// </summary>
+    /// <param name="history">The history already recorded in the months the rows are for.</param>
+    /// <param name="publishedMonths">Months whose schedule of record is published.</param>
+    /// <param name="hostOf">Linked facility → the facility it is covered with.</param>
+    public static List<CsvError> Check(
+        IReadOnlyList<HistoryRow> rows, IReadOnlyList<Assignment> history, IReadOnlySet<(int Year, int Month)> publishedMonths,
+        IReadOnlyDictionary<int, int> hostOf, IReadOnlyDictionary<int, string> providerName, IReadOnlyDictionary<int, string> facilityCode)
+    {
+        var errors = new List<CsvError>();
+        foreach (var month in rows.GroupBy(r => (r.Assignment.Date.Year, r.Assignment.Date.Month)).Where(g => publishedMonths.Contains(g.Key)))
+            errors.Add(new CsvError(month.Min(r => r.Line),
+                $"{month.Key.Year}-{month.Key.Month:00} has a published schedule ({month.Count()} row{(month.Count() == 1 ? "" : "s")}). " +
+                "Move that schedule to history first, or leave the month out of the file."));
+
+        var recorded = history.ToDictionary(a => (a.FacilityId, a.Date), a => a.ProviderId);
+        var newRows = new List<HistoryRow>();
+        foreach (var row in rows)
+        {
+            var a = row.Assignment;
+            if (!recorded.TryGetValue((a.FacilityId, a.Date), out var existing)) newRows.Add(row);
+            else if (existing != a.ProviderId)
+                errors.Add(new CsvError(row.Line,
+                    $"{facilityCode[a.FacilityId]} on {a.Date:yyyy-MM-dd} is already recorded in history with {providerName[existing]}."));
         }
 
         // A provider can't cover two facilities on the same day, unless one is covered with the other.
-        bool Together(IReadOnlyList<Assignment> g) => g.Count == 2 && hostOf is not null
-            && g.Any(a => hostOf.TryGetValue(a.FacilityId, out var h) && g.Any(b => b.FacilityId == h));
-        foreach (var clash in rows.GroupBy(r => (r.ProviderId, r.Date)).Where(g => g.Count() > 1 && !Together(g.ToList())))
+        bool Together(IReadOnlyList<int> fs) => fs.Count == 2 && fs.Any(f => hostOf.TryGetValue(f, out var h) && fs.Contains(h));
+        var lineOf = newRows.ToDictionary(r => (r.Assignment.FacilityId, r.Assignment.Date), r => r.Line);
+        var all = history.Concat(newRows.Select(r => r.Assignment));
+        foreach (var day in all.GroupBy(a => (a.ProviderId, a.Date)))
         {
-            var name = providerName[clash.Key.ProviderId];
-            errors.Add(new CsvError(seen[(clash.First().FacilityId, clash.Key.Date)].Line,
-                $"{name} covers {clash.Count()} facilities on {clash.Key.Date:yyyy-MM-dd}."));
+            var facilities = day.Select(a => a.FacilityId).ToList();
+            if (facilities.Count < 2 || Together(facilities)) continue;
+            var lines = facilities.Where(f => lineOf.ContainsKey((f, day.Key.Date))).Select(f => lineOf[(f, day.Key.Date)]).ToList();
+            if (lines.Count == 0) continue; // already so in history: not this file's doing
+            var inHistory = facilities.Count - lines.Count;
+            errors.Add(new CsvError(lines.Min(),
+                $"{providerName[day.Key.ProviderId]} covers {facilities.Count} facilities on {day.Key.Date:yyyy-MM-dd}" +
+                (inHistory > 0 ? $" ({inHistory} already in history)." : ".")));
         }
-        return (rows, errors.OrderBy(e => e.Line).ToList());
+        return errors;
     }
 
     /// <summary>

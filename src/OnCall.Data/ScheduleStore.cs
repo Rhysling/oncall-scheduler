@@ -2,27 +2,45 @@ using OnCall.Domain;
 
 namespace OnCall.Data;
 
-public enum ScheduleStatus { Draft, Published }
+/// <summary>
+/// Draft: being worked on. Published: the month's schedule. History: a record of past coverage, imported or moved
+/// from Published, and not checked against the current rules.
+/// </summary>
+public enum ScheduleStatus { Draft, Published, History }
 
 public sealed record ScheduleSlot(int FacilityId, DateOnly Date, int ProviderId, int? BackupProviderId, bool Pinned)
 {
     public Assignment ToAssignment() => new(FacilityId, Date, ProviderId);
 }
 
-public sealed record ScheduleRow(int Id, int Year, int Month, ScheduleStatus Status, string? Name, string CreatedAt, string? PublishedAt);
+public sealed record ScheduleRow(int Id, int Year, int Month, ScheduleStatus Status, string? Name, string CreatedAt, string? PublishedAt,
+    string? HistoryAt = null)
+{
+    /// <summary>Published or History: the month's coverage of record. Changes to it are audited.</summary>
+    public bool IsOfRecord => Status != ScheduleStatus.Draft;
+}
 
 public sealed record ScheduleDetail(ScheduleRow Schedule, IReadOnlyList<ScheduleSlot> Slots)
 {
     public IReadOnlyList<Assignment> Assignments => Slots.Select(s => s.ToAssignment()).ToList();
 }
 
+/// <summary>
+/// One audit entry. Field "provider" or "backup" changes a facility-day; "import" (rows added by a history import)
+/// and "history" (moved to history) are about the whole schedule and have no facility or date.
+/// </summary>
 public sealed record AssignmentChangeRow(
-    long Id, int ScheduleId, int FacilityId, DateOnly Date, string Field,
+    long Id, int ScheduleId, int? FacilityId, DateOnly? Date, string Field,
     int? OldProviderId, int? NewProviderId, string ChangedAt, string ChangedBy, string? Reason);
 
+/// <summary>A month a history import added rows to.</summary>
+public sealed record ImportedMonth(int Year, int Month, int ScheduleId, bool Created, int Added);
+
 /// <summary>
-/// Draft and published schedules. Drafts can be edited freely. Publishing freezes a draft as the month's schedule
-/// of record; any later change to a published schedule is written to the append-only audit trail.
+/// Draft, published and history schedules. Drafts can be edited freely. Publishing makes a draft the month's
+/// schedule of record; a published schedule for the current month or earlier can be moved to history. A month has
+/// at most one schedule of record (published or history), and a month with history gets no new drafts. Every
+/// change to a schedule of record is written to the append-only audit trail. Only drafts can be deleted.
 /// </summary>
 public sealed class ScheduleStore(Db db)
 {
@@ -30,6 +48,7 @@ public sealed class ScheduleStore(Db db)
     {
         using var s = db.Open();
         s.Begin();
+        RequireNoHistory(s, year, month);
         var id = (int)s.Insert("INSERT INTO schedule (year, month, name) VALUES ($y, $m, $name)", ("$y", year), ("$m", month), ("$name", name));
         foreach (var a in assignments)
         {
@@ -47,6 +66,7 @@ public sealed class ScheduleStore(Db db)
         var source = Get(scheduleId) ?? throw new KeyNotFoundException($"No schedule with id {scheduleId}.");
         using var s = db.Open();
         s.Begin();
+        RequireNoHistory(s, source.Schedule.Year, source.Schedule.Month);
         var id = (int)s.Insert("INSERT INTO schedule (year, month, name) VALUES ($y, $m, $name)",
             ("$y", source.Schedule.Year), ("$m", source.Schedule.Month), ("$name", name));
         s.Execute("""
@@ -78,18 +98,19 @@ public sealed class ScheduleStore(Db db)
             MapSchedule, ("$y", year), ("$m", month));
     }
 
-    public ScheduleDetail? GetPublished(int year, int month)
+    /// <summary>The month's schedule of record (published or history), if any.</summary>
+    public ScheduleDetail? GetOfRecord(int year, int month)
     {
         using var s = db.Open();
-        var id = s.Scalar<long?>("SELECT id FROM schedule WHERE year = $y AND month = $m AND status = 'Published'", ("$y", year), ("$m", month));
-        return id is null ? null : Get((int)id);
+        var id = OfRecordId(s, year, month);
+        return id is null ? null : Get(id.Value);
     }
 
     /// <summary>
     /// Sets (or with null, removes) the provider for a facility-day. Removing also removes the backup and pin.
-    /// Placing a no-balancing provider pins the slot: their rule then requires it (see
-    /// <see cref="ScheduleProblem.IsNoBalancingAllowed"/>). On a published schedule the change is audited, and
-    /// <paramref name="changedBy"/> is required.
+    /// Placing a no-balancing provider pins the slot (not in history, which has no pins): their rule then requires
+    /// it (see <see cref="ScheduleProblem.IsNoBalancingAllowed"/>). On a published or history schedule the change is
+    /// audited, and <paramref name="changedBy"/> is required.
     /// A facility covered with this one (<see cref="Facility.CoveredWithId"/>) follows it: if its slot had the same
     /// provider as this one, it gets the new provider too (or is removed with it), audited the same way.
     /// </summary>
@@ -127,18 +148,18 @@ public sealed class ScheduleStore(Db db)
                 ON CONFLICT (schedule_id, facility_id, date) DO UPDATE SET provider_id = excluded.provider_id,
                     backup_provider_id = CASE WHEN backup_provider_id = excluded.provider_id THEN NULL ELSE backup_provider_id END
                 """, ("$s", scheduleId), ("$f", facilityId), ("$d", date), ("$p", providerId));
-        if (providerId is not null)
+        if (providerId is not null && schedule.Status != ScheduleStatus.History)
             s.Execute("""
                 UPDATE schedule_assignment SET pinned = 1
                 WHERE schedule_id = $s AND facility_id = $f AND date = $d
                   AND EXISTS (SELECT 1 FROM provider WHERE id = $p AND no_balancing = 1)
                 """, ("$s", scheduleId), ("$f", facilityId), ("$d", date), ("$p", providerId));
 
-        if (schedule.Status == ScheduleStatus.Published)
+        if (schedule.IsOfRecord)
             Audit(s, scheduleId, facilityId, date, "provider", old, providerId, changedBy, reason);
     }
 
-    /// <summary>Sets or clears the backup for a covered facility-day. Audited on a published schedule.</summary>
+    /// <summary>Sets or clears the backup for a covered facility-day. Audited on a published or history schedule.</summary>
     public void SetBackup(int scheduleId, int facilityId, DateOnly date, int? backupProviderId, string changedBy = "admin", string? reason = null)
     {
         using var s = db.Open();
@@ -152,33 +173,103 @@ public sealed class ScheduleStore(Db db)
 
         s.Execute("UPDATE schedule_assignment SET backup_provider_id = $b WHERE schedule_id = $s AND facility_id = $f AND date = $d",
             ("$s", scheduleId), ("$f", facilityId), ("$d", date), ("$b", backupProviderId));
-        if (schedule.Status == ScheduleStatus.Published)
+        if (schedule.IsOfRecord)
             Audit(s, scheduleId, facilityId, date, "backup", old, backupProviderId, changedBy, reason);
         s.Commit();
     }
 
-    /// <summary>Pins or unpins a covered facility-day, so a re-solve of this draft keeps it.</summary>
+    /// <summary>Pins or unpins a covered facility-day, so a re-solve of this draft keeps it. History has no pins.</summary>
     public void SetPinned(int scheduleId, int facilityId, DateOnly date, bool pinned)
     {
         using var s = db.Open();
+        if (Header(s, scheduleId).Status == ScheduleStatus.History)
+            throw new InvalidOperationException("A history schedule has no pins: it is never re-solved.");
         var rows = s.Execute("UPDATE schedule_assignment SET pinned = $pin WHERE schedule_id = $s AND facility_id = $f AND date = $d",
             ("$s", scheduleId), ("$f", facilityId), ("$d", date), ("$pin", pinned));
         if (rows == 0) throw new InvalidOperationException($"No provider is assigned on {date:yyyy-MM-dd} to pin.");
     }
 
-    /// <summary>Publishes a draft. Fails if the month already has a published schedule.</summary>
+    /// <summary>Publishes a draft. Fails if the month already has a published or history schedule.</summary>
     public void Publish(int scheduleId)
     {
         using var s = db.Open();
         s.Begin();
         var schedule = Header(s, scheduleId);
-        if (schedule.Status == ScheduleStatus.Published) throw new InvalidOperationException("The schedule is already published.");
-        var existing = s.Scalar<long?>("SELECT id FROM schedule WHERE year = $y AND month = $m AND status = 'Published'",
-            ("$y", schedule.Year), ("$m", schedule.Month));
+        if (schedule.Status != ScheduleStatus.Draft) throw new InvalidOperationException($"The schedule is already {Describe(schedule.Status)}.");
+        RequireNoHistory(s, schedule.Year, schedule.Month);
+        var existing = OfRecordId(s, schedule.Year, schedule.Month);
         if (existing is not null)
             throw new InvalidOperationException($"{schedule.Year}-{schedule.Month:00} already has a published schedule (id {existing}); edit that one instead.");
         s.Execute("UPDATE schedule SET status = 'Published', published_at = $at WHERE id = $id", ("$id", scheduleId), ("$at", Dates.Now()));
         s.Commit();
+    }
+
+    /// <summary>
+    /// Moves a published schedule for the current month or earlier to history: from then on it isn't checked
+    /// against the rules, its pins are cleared, and edits go on being audited in the same trail. It can't be undone.
+    /// </summary>
+    public void MoveToHistory(int scheduleId, DateOnly today, string changedBy = "admin", string? reason = null)
+    {
+        using var s = db.Open();
+        s.Begin();
+        var schedule = Header(s, scheduleId);
+        if (schedule.Status != ScheduleStatus.Published)
+            throw new InvalidOperationException(schedule.Status == ScheduleStatus.History
+                ? "The schedule is already history."
+                : "Only a published schedule can be moved to history.");
+        if (new DateOnly(schedule.Year, schedule.Month, 1) > new DateOnly(today.Year, today.Month, 1))
+            throw new InvalidOperationException($"{schedule.Year}-{schedule.Month:00} is a future month; only the current month or earlier can be moved to history.");
+        s.Execute("UPDATE schedule SET status = 'History', history_at = $at WHERE id = $id", ("$id", scheduleId), ("$at", Dates.Now()));
+        s.Execute("UPDATE schedule_assignment SET pinned = 0 WHERE schedule_id = $id", ("$id", scheduleId));
+        Audit(s, scheduleId, null, null, "history", null, null, changedBy, reason);
+        s.Commit();
+    }
+
+    /// <summary>
+    /// Adds imported history, in one transaction: each month's rows go to its history schedule, created if the month
+    /// has none (drafts for the month are left alone). A row the history already has is skipped. Fails, importing
+    /// nothing, if a month has a published schedule, or a row gives a facility-day already in history a different
+    /// provider. Each schedule that gains rows gets one "import" audit entry. Nothing else is checked here: the API
+    /// checks the file first (see HistoryCsv).
+    /// </summary>
+    public List<ImportedMonth> ImportHistory(IEnumerable<Assignment> rows, string changedBy = "admin")
+    {
+        using var s = db.Open();
+        s.Begin();
+        var result = new List<ImportedMonth>();
+        foreach (var month in rows.GroupBy(r => (r.Date.Year, r.Date.Month)).OrderBy(g => g.Key))
+        {
+            var (year, m) = month.Key;
+            var existing = OfRecordId(s, year, m);
+            var created = existing is null;
+            int id;
+            if (existing is { } e)
+            {
+                if (Header(s, e).Status != ScheduleStatus.History)
+                    throw new InvalidOperationException($"{year}-{m:00} has a published schedule (id {e}); history can't be imported into it.");
+                id = e;
+            }
+            else
+                id = (int)s.Insert("INSERT INTO schedule (year, month, status, name, history_at) VALUES ($y, $m, 'History', 'Imported history', $at)",
+                    ("$y", year), ("$m", m), ("$at", Dates.Now()));
+
+            var added = 0;
+            foreach (var a in month)
+            {
+                var current = ProviderAt(s, id, a.FacilityId, a.Date);
+                if (current == a.ProviderId) continue;
+                if (current is not null)
+                    throw new InvalidOperationException($"Facility {a.FacilityId} on {a.Date:yyyy-MM-dd} already has a different provider in history.");
+                s.Execute("INSERT INTO schedule_assignment (schedule_id, facility_id, date, provider_id) VALUES ($s, $f, $d, $p)",
+                    ("$s", id), ("$f", a.FacilityId), ("$d", a.Date), ("$p", a.ProviderId));
+                added++;
+            }
+            if (added > 0)
+                Audit(s, id, null, null, "import", null, null, changedBy, $"Imported {added} row{(added == 1 ? "" : "s")}");
+            result.Add(new ImportedMonth(year, m, id, created, added));
+        }
+        s.Commit();
+        return result;
     }
 
     public void Rename(int scheduleId, string? name)
@@ -187,7 +278,7 @@ public sealed class ScheduleStore(Db db)
         ReferenceStore.RequireOne(s.Execute("UPDATE schedule SET name = $n WHERE id = $id", ("$id", scheduleId), ("$n", name)), "schedule", scheduleId);
     }
 
-    /// <summary>Deletes a draft. The database refuses to delete a published schedule.</summary>
+    /// <summary>Deletes a draft. The database refuses to delete a published or history schedule.</summary>
     public void DeleteDraft(int scheduleId)
     {
         using var s = db.Open();
@@ -201,25 +292,39 @@ public sealed class ScheduleStore(Db db)
             SELECT id, schedule_id, facility_id, date, field, old_provider_id, new_provider_id, changed_at, changed_by, reason
             FROM assignment_change WHERE schedule_id = $s ORDER BY id
             """,
-            r => new AssignmentChangeRow(r.GetInt64(0), r.Int("schedule_id"), r.Int("facility_id"), r.Date("date"), r.Text("field"),
+            r => new AssignmentChangeRow(r.GetInt64(0), r.Int("schedule_id"), r.IntOrNull("facility_id"), r.DateOrNull("date"), r.Text("field"),
                 r.IntOrNull("old_provider_id"), r.IntOrNull("new_provider_id"), r.Text("changed_at"), r.Text("changed_by"), r.TextOrNull("reason")),
             ("$s", scheduleId));
     }
 
-    private const string SelectSchedule = "SELECT id, year, month, status, name, created_at, published_at FROM schedule";
+    private const string SelectSchedule = "SELECT id, year, month, status, name, created_at, published_at, history_at FROM schedule";
 
     private static ScheduleRow MapSchedule(Microsoft.Data.Sqlite.SqliteDataReader r) =>
         new(r.Int("id"), r.Int("year"), r.Int("month"), Enum.Parse<ScheduleStatus>(r.Text("status")),
-            r.TextOrNull("name"), r.Text("created_at"), r.TextOrNull("published_at"));
+            r.TextOrNull("name"), r.Text("created_at"), r.TextOrNull("published_at"), r.TextOrNull("history_at"));
+
+    private static int? OfRecordId(DbSession s, int year, int month) =>
+        (int?)s.Scalar<long?>("SELECT id FROM schedule WHERE year = $y AND month = $m AND status IN ('Published', 'History')",
+            ("$y", year), ("$m", month));
+
+    /// <summary>A month recorded as history is done: no new drafts, nothing to publish.</summary>
+    private static void RequireNoHistory(DbSession s, int year, int month)
+    {
+        var id = s.Scalar<long?>("SELECT id FROM schedule WHERE year = $y AND month = $m AND status = 'History'", ("$y", year), ("$m", month));
+        if (id is not null)
+            throw new InvalidOperationException($"{year}-{month:00} is recorded as history (schedule id {id}); it can't get a new draft or be published.");
+    }
+
+    private static string Describe(ScheduleStatus status) => status == ScheduleStatus.History ? "history" : "published";
 
     private static ScheduleRow Header(DbSession s, int scheduleId) =>
         s.Query(SelectSchedule + " WHERE id = $id", MapSchedule, ("$id", scheduleId)).SingleOrDefault()
         ?? throw new KeyNotFoundException($"No schedule with id {scheduleId}.");
 
-    private static void Audit(DbSession s, int scheduleId, int facilityId, DateOnly date, string field,
+    private static void Audit(DbSession s, int scheduleId, int? facilityId, DateOnly? date, string field,
         int? oldProvider, int? newProvider, string changedBy, string? reason)
     {
-        if (string.IsNullOrWhiteSpace(changedBy)) throw new ArgumentException("Changes to a published schedule need a 'changed by'.");
+        if (string.IsNullOrWhiteSpace(changedBy)) throw new ArgumentException("Changes to a published or history schedule need a 'changed by'.");
         s.Execute("""
             INSERT INTO assignment_change (schedule_id, facility_id, date, field, old_provider_id, new_provider_id, changed_at, changed_by, reason)
             VALUES ($s, $f, $d, $field, $old, $new, $at, $by, $reason)

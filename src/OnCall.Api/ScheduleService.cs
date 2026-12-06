@@ -12,7 +12,16 @@ public sealed record EvaluationDto(
     int TotalCost, bool IsFeasible, IReadOnlyDictionary<string, int> CostByRule,
     IReadOnlyList<CostItem> Costs, IReadOnlyList<Violation> Violations, IReadOnlyList<string> BackupWarnings);
 
-public sealed record ScheduleDetailDto(ScheduleRow Schedule, IReadOnlyList<SlotDto> Slots, EvaluationDto Evaluation);
+/// <summary>A facility-day.</summary>
+public sealed record FacilityDay(int FacilityId, DateOnly Date);
+
+/// <summary>
+/// A schedule with its slots. Drafts and published schedules are scored against the current rules (Evaluation);
+/// a history schedule is not (Evaluation is null) and lists instead the facility-days that needed coverage but have
+/// no provider (MissingDays, empty otherwise).
+/// </summary>
+public sealed record ScheduleDetailDto(ScheduleRow Schedule, IReadOnlyList<SlotDto> Slots, EvaluationDto? Evaluation,
+    IReadOnlyList<FacilityDay> MissingDays);
 
 public sealed record ConflictDto(string Summary, IReadOnlyList<ConflictItemDto> Items);
 
@@ -48,6 +57,8 @@ public sealed class ScheduleService(ProblemLoader loader, ScheduleStore schedule
             (year, month) = (source.Schedule.Year, source.Schedule.Month);
         }
         if (year is < 2000 or > 2100 || month is < 1 or > 12) throw new ArgumentException($"{year}-{month:00} is not a valid month.");
+        if (schedules.GetOfRecord(year, month)?.Schedule is { Status: ScheduleStatus.History } history)
+            throw new InvalidOperationException($"{year}-{month:00} is recorded as history (schedule id {history.Id}); it can't get a new draft.");
 
         var problem = loader.Load(year, month);
         if (source is not null)
@@ -86,15 +97,34 @@ public sealed class ScheduleService(ProblemLoader loader, ScheduleStore schedule
     public ScheduleDetailDto Detail(int scheduleId)
     {
         var detail = schedules.Get(scheduleId) ?? throw new KeyNotFoundException($"No schedule with id {scheduleId}.");
+        var slots = detail.Slots.Select(s => new SlotDto(s.FacilityId, s.Date, s.ProviderId, s.BackupProviderId, s.Pinned)).ToList();
+        if (detail.Schedule.Status == ScheduleStatus.History)
+            return new ScheduleDetailDto(detail.Schedule, slots, null,
+                MissingDays(detail.Schedule.Year, detail.Schedule.Month, detail.Assignments));
+
         // With the pins: a pinned no-balancing provider's slot is allowed (a hand edit pins it).
         var problem = loader.Load(detail.Schedule.Year, detail.Schedule.Month)
             .WithPins(detail.Slots.Where(s => s.Pinned).Select(s => s.ToAssignment()).ToList());
         var evaluation = Evaluator.Evaluate(problem, detail.Assignments);
         var backups = BackupChecks.Check(problem, detail.Slots.Select(s => new BackupSlot(s.FacilityId, s.Date, s.ProviderId, s.BackupProviderId)).ToList());
-        return new ScheduleDetailDto(
-            detail.Schedule,
-            detail.Slots.Select(s => new SlotDto(s.FacilityId, s.Date, s.ProviderId, s.BackupProviderId, s.Pinned)).ToList(),
-            new EvaluationDto(evaluation.TotalCost, evaluation.IsFeasible, evaluation.CostByRule, evaluation.Costs, evaluation.Violations, backups));
+        return new ScheduleDetailDto(detail.Schedule, slots,
+            new EvaluationDto(evaluation.TotalCost, evaluation.IsFeasible, evaluation.CostByRule, evaluation.Costs, evaluation.Violations, backups),
+            []);
+    }
+
+    /// <summary>
+    /// Facility-days of a month that needed coverage (facility open, not closed that day) but have no provider in
+    /// <paramref name="assignments"/>. Only the facility calendar is used, none of the rules.
+    /// </summary>
+    public List<FacilityDay> MissingDays(int year, int month, IEnumerable<Assignment> assignments)
+    {
+        var problem = loader.Load(year, month);
+        var covered = assignments.Select(a => (a.FacilityId, a.Date)).ToHashSet();
+        return problem.Days
+            .SelectMany(d => problem.Facilities.Select(f => (f.Id, d)))
+            .Where(x => problem.RequiresCoverage(x.Id, x.d) && !covered.Contains(x))
+            .Select(x => new FacilityDay(x.Id, x.d))
+            .ToList();
     }
 
     /// <summary>Keeps pins, and backups wherever the new draft has the same provider in that slot.</summary>

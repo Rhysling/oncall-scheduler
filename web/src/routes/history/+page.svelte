@@ -22,6 +22,7 @@
 	);
 
 	const providerName = $derived(new Map(data.providers.map((p) => [p.id, p.name])));
+	const facilityCode = $derived(new Map(data.facilities.map((f) => [f.id, f.code])));
 	const months = $derived(
 		coverageByMonth(data.months, data.facilities, data.closures, data.coverage)
 	);
@@ -70,7 +71,59 @@
 	}
 
 	const SHOWN_ERRORS = 50;
+	const SHOWN_MISSING = 40;
 </script>
+
+<!-- What an import does (or would do) to each month: rows added, and facility-days still without a provider. -->
+{#snippet monthSummary(r: Schemas['ImportResult'])}
+	<table class="small">
+		<thead>
+			<tr>
+				<th>Month</th><th>History schedule</th><th class="num">Rows added</th><th>
+					Still missing a provider
+				</th>
+			</tr>
+		</thead>
+		<tbody>
+			{#each r.months as m (`${m.year}-${m.month}`)}
+				<tr>
+					<td>{monthName(m)}</td>
+					<td>
+						{#if m.scheduleId != null}
+							<a href="/schedules/{m.scheduleId}">#{m.scheduleId}</a>
+						{:else}
+							<span class="muted">new</span>
+						{/if}
+					</td>
+					<td class="num">{m.added}</td>
+					<td>
+						{#if m.missingDays.length === 0}
+							<span class="badge ok">None</span>
+						{:else}
+							<details>
+								<summary>
+									<span class="badge warn">{m.missingDays.length}</span>
+									facility-day{m.missingDays.length === 1 ? '' : 's'}
+								</summary>
+								<span class="small">
+									{m.missingDays
+										.slice(0, SHOWN_MISSING)
+										.map(
+											(d) =>
+												`${shortDate(d.date)} ${facilityCode.get(d.facilityId) ?? `#${d.facilityId}`}`
+										)
+										.join(', ')}{m.missingDays.length > SHOWN_MISSING
+										? `, …and ${m.missingDays.length - SHOWN_MISSING} more`
+										: ''}.
+								</span>
+							</details>
+						{/if}
+					</td>
+				</tr>
+			{/each}
+		</tbody>
+	</table>
+{/snippet}
 
 <svelte:head>
 	<title>History · OnCall Scheduler</title>
@@ -92,7 +145,13 @@
 		A CSV file with a header row naming the columns <code>date</code>, <code>facility</code> and
 		<code>provider</code> (any order), then one row per facility and day. Facilities can be given by
 		code or name, providers by short name or name; dates as <code>2026-03-14</code> or
-		<code>3/14/2026</code>.
+		<code>3/14/2026</code>, for the current month or earlier.
+	</p>
+	<p class="small">
+		Each month in the file becomes a <strong>History</strong> schedule, or adds to the one already there.
+		History is a record of what happened: it isn't checked against the current rules, and it can be edited
+		later (every change is audited). A month that has a published schedule can't take an import: move
+		that schedule to history first.
 	</p>
 	<pre class="example">date,facility,provider
 2026-01-01,NOR,ADA
@@ -121,7 +180,8 @@
 			Import {canImport && check ? `${check.result.rows} rows` : ''}
 		</button>
 		<span class="small muted">
-			Import is all or nothing. A row for a facility and day already recorded replaces it.
+			Import is all or nothing. A row already in history is skipped; a different provider for a
+			facility and day already in history is an error.
 		</span>
 	</div>
 
@@ -132,6 +192,7 @@
 				{r.rows} rows{#if r.from && r.to}, {shortDate(r.from)} to {shortDate(r.to)}{/if}, no
 				problems found. Ready to import.
 			</p>
+			{@render monthSummary(r)}
 		{:else}
 			<div class="error" role="alert">
 				<p>
@@ -163,6 +224,7 @@
 				History now starts {shortDate(imported.historyStartSetTo)}.
 			{/if}
 		</p>
+		{@render monthSummary(imported)}
 	{/if}
 </section>
 
@@ -212,8 +274,8 @@
 <section class="card">
 	<h2>Coverage by month</h2>
 	<p class="small muted">
-		Coverage of record: actual or imported coverage where recorded, otherwise the published
-		schedule. Missing days count as nobody working, which skews fair shares.
+		Coverage of record: each month's history or published schedule. Missing days count as nobody
+		working, which skews fair shares.
 	</p>
 	<table class="small">
 		<thead>

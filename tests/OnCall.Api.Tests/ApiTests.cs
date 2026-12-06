@@ -199,6 +199,75 @@ public class HistoryImportTests
         var error = Assert.Single(result.Errors); // only the unlinked pair on Jan 2
         Assert.Contains("2026-01-02", error.Message);
     }
+
+    [Fact]
+    public async Task Rows_after_the_current_month_are_refused()
+    {
+        using var factory = new ApiFactory(); // today: 2027-02-15
+        var client = await Seeded(factory);
+        var result = await (await Import(client, "date,facility,provider\n2027-02-28,North,Bravo\n2027-03-01,North,Bravo\n", dryRun: true)).Read<ImportResult>();
+        Assert.Contains("after the current month", Assert.Single(result.Errors).Message);
+        Assert.Equal(3, result.Errors[0].Line);
+    }
+
+    [Fact]
+    public async Task Import_makes_a_history_schedule_that_is_not_scored_and_lists_missing_days()
+    {
+        using var factory = new ApiFactory();
+        var client = await Seeded(factory);
+        var csv = "date,facility,provider\n2026-01-01,North,Bravo\n2026-01-02,North,JS\n";
+
+        var dry = await (await Import(client, csv, dryRun: true)).Read<ImportResult>();
+        var month = Assert.Single(dry.Months);
+        Assert.Equal((2026, 1, (int?)null, 2, 29), (month.Year, month.Month, month.ScheduleId, month.Added, month.MissingDays.Count));
+
+        var result = await (await Import(client, csv)).Read<ImportResult>();
+        var id = Assert.Single(result.Months).ScheduleId!.Value;
+        var detail = await (await client.GetAsync($"/api/schedules/{id}")).Read<ScheduleDetailDto>();
+        Assert.Equal(ScheduleStatus.History, detail.Schedule.Status);
+        Assert.Null(detail.Evaluation);
+        Assert.Equal(29, detail.MissingDays.Count);
+        Assert.Equal(new DateOnly(2026, 1, 3), detail.MissingDays[0].Date);
+        Assert.Equal("import", Assert.Single(await (await client.GetAsync($"/api/schedules/{id}/audit")).Read<List<AssignmentChangeRow>>()).Field);
+
+        // No drafts for a month in history.
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.Post("/api/schedules/generate", new GenerateRequest(2026, 1, 5))).StatusCode);
+    }
+
+    [Fact]
+    public async Task A_later_import_adds_to_history_and_fails_on_a_conflict_with_it()
+    {
+        using var factory = new ApiFactory();
+        var client = await Seeded(factory);
+        await client.Post("/api/facilities", new FacilityInput("South", "SOU", null, null, null));
+        await Import(client, "date,facility,provider\n2026-01-01,North,Bravo\n");
+
+        // The same row again is skipped; a new one is added.
+        var more = await (await Import(client, "date,facility,provider\n2026-01-01,North,Bravo\n2026-01-02,North,Bravo\n")).Read<ImportResult>();
+        Assert.Equal((2, 1), (more.Rows, more.Imported));
+
+        var conflicts = await (await Import(client,
+            "date,facility,provider\n2026-01-01,North,JS\n2026-01-02,South,Bravo\n2026-01-03,North,JS\n")).Read<ImportResult>();
+        Assert.Equal(0, conflicts.Imported);
+        Assert.Equal([2, 3], conflicts.Errors.Select(e => e.Line).ToArray());
+        Assert.Contains("already recorded in history with Bravo", conflicts.Errors[0].Message);
+        Assert.Contains("covers 2 facilities on 2026-01-02 (1 already in history)", conflicts.Errors[1].Message);
+        Assert.Equal(2, (await (await client.GetAsync("/api/coverage?from=2026-01-01&to=2026-01-31")).Read<List<Assignment>>()).Count);
+    }
+
+    [Fact]
+    public async Task Import_into_a_month_with_a_published_schedule_fails()
+    {
+        using var factory = new ApiFactory();
+        var client = await Seeded(factory);
+        var draft = await (await client.Post("/api/schedules/generate", new GenerateRequest(2026, 1, 5))).Read<SolveOutcomeDto>();
+        await (await client.PostAsync($"/api/schedules/{draft.ScheduleId}/publish", null)).Read<ScheduleDetailDto>();
+
+        var result = await (await Import(client, "date,facility,provider\n2025-12-31,North,Bravo\n2026-01-31,North,Bravo\n")).Read<ImportResult>();
+        Assert.Equal(0, result.Imported);
+        Assert.Equal(3, Assert.Single(result.Errors).Line);
+        Assert.Contains("2026-01 has a published schedule", result.Errors[0].Message);
+    }
 }
 
 public class SettingsApiTests
@@ -252,7 +321,7 @@ public class ScheduleWorkflowTests
         Assert.Contains(outcome.Status, new[] { SolveStatus.Optimal, SolveStatus.Feasible });
         var id = outcome.ScheduleId!.Value;
         var draft = await (await client.GetAsync($"/api/schedules/{id}")).Read<ScheduleDetailDto>();
-        Assert.True(draft.Evaluation.IsFeasible);
+        Assert.True(draft.Evaluation!.IsFeasible);
         Assert.Equal(outcome.Objective, draft.Evaluation.TotalCost); // API score = solver objective
         Assert.Equal(56, draft.Slots.Count);
 
@@ -261,7 +330,7 @@ public class ScheduleWorkflowTests
         var southFeb1 = draft.Slots.Single(s => s.FacilityId == f[1] && s.Date == feb1).ProviderId;
         var other = p.First(x => x != current && x != southFeb1);
         var edited = await (await client.Put($"/api/schedules/{id}/slots/{f[0]}/{feb1:yyyy-MM-dd}", new SlotInput(other, null))).Read<ScheduleDetailDto>();
-        Assert.True(edited.Evaluation.TotalCost >= draft.Evaluation.TotalCost);
+        Assert.True(edited.Evaluation!.TotalCost >= draft.Evaluation.TotalCost);
         await client.Put($"/api/schedules/{id}/slots/{f[0]}/{feb1:yyyy-MM-dd}/pinned", new PinInput(true));
 
         // Re-solve keeps the pin in a new draft.
@@ -289,6 +358,16 @@ public class ScheduleWorkflowTests
         // Both runs were recorded.
         var runs = await (await client.GetAsync("/api/solver-runs?year=2027&month=2")).Read<List<SolverRunRow>>();
         Assert.Equal(2, runs.Count);
+
+        // February is the current month, so it can be moved to history: no longer scored, still audited.
+        var history = await (await client.Post($"/api/schedules/{resolved.ScheduleId}/history", new ReasonInput("month over"))).Read<ScheduleDetailDto>();
+        Assert.Equal(ScheduleStatus.History, history.Schedule.Status);
+        Assert.Null(history.Evaluation);
+        Assert.All(history.Slots, s => Assert.False(s.Pinned));
+        audit = await (await client.GetAsync($"/api/schedules/{resolved.ScheduleId}/audit")).Read<List<AssignmentChangeRow>>();
+        Assert.Equal(["backup", "history"], audit.Select(a => a.Field).ToArray());
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.Post("/api/schedules/generate", new GenerateRequest(2027, 2, 5))).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.DeleteAsync($"/api/schedules/{resolved.ScheduleId}")).StatusCode);
     }
 
     [Fact]

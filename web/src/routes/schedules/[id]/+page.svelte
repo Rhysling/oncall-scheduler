@@ -20,6 +20,19 @@
 	const schedule = $derived(detail.schedule);
 	const ym = $derived({ year: schedule.year, month: schedule.month });
 	const isPublished = $derived(schedule.status === 'Published');
+	/** A record of past coverage: not scored against the current rules, no pins, no re-solve. */
+	const isHistory = $derived(schedule.status === 'History');
+	/** Published or history: the month's schedule of record, and every change is audited. */
+	const isOfRecord = $derived(schedule.status !== 'Draft');
+	/** The current month or earlier: a published schedule for it can be moved to history. */
+	const canMoveToHistory = $derived.by(() => {
+		const now = new Date();
+		return isPublished && ym.year * 12 + ym.month <= now.getFullYear() * 12 + now.getMonth() + 1;
+	});
+	/** No costs for a history schedule: it isn't scored. */
+	const costs = $derived(detail.evaluation?.costs ?? []);
+	/** Facility-days of a history schedule that needed coverage but have no provider. */
+	const missing = $derived(new Set(detail.missingDays.map((m) => `${m.facilityId}|${m.date}`)));
 
 	let error = $state('');
 	let busy = $state(false);
@@ -86,7 +99,7 @@
 	/** Costs attached to a cell: the facility's own, plus date costs of whoever works it. */
 	const cellCosts = $derived.by(() => {
 		const map = new Map<string, { total: number; lines: string[] }>();
-		for (const c of detail.evaluation.costs) {
+		for (const c of costs) {
 			if (!c.date) continue;
 			const facilityId = c.facilityId ?? workingAt.get(`${c.providerId}|${c.date}`);
 			if (facilityId == null) continue;
@@ -100,7 +113,7 @@
 	});
 
 	const costByRule = $derived(
-		Object.entries(detail.evaluation.costByRule)
+		Object.entries(detail.evaluation?.costByRule ?? {})
 			.filter(([, cost]) => cost !== 0)
 			.sort((a, b) => b[1] - a[1])
 	);
@@ -130,7 +143,7 @@
 			if (isWeekend(s.date)) row.weekend++;
 			if (holidays.has(s.date)) row.holidays++;
 		}
-		for (const c of detail.evaluation.costs) {
+		for (const c of costs) {
 			const row = rows.get(c.providerId);
 			if (row) row.cost += c.cost;
 		}
@@ -162,7 +175,7 @@
 					body: { providerId: value ? Number(value) : null, reason: reason || null }
 				})
 			);
-			if (isPublished) await invalidate('app:schedule'); // reload the audit trail
+			if (isOfRecord) await invalidate('app:schedule'); // reload the audit trail
 		});
 	}
 
@@ -174,7 +187,7 @@
 					body: { backupProviderId: value ? Number(value) : null, reason: reason || null }
 				})
 			);
-			if (isPublished) await invalidate('app:schedule');
+			if (isOfRecord) await invalidate('app:schedule');
 		});
 	}
 
@@ -229,6 +242,24 @@
 		});
 	}
 
+	function moveToHistory() {
+		if (
+			!confirm(
+				`Move this schedule for ${monthName(ym)} to history? It will no longer be scored against the rules, its pins are cleared, and edits go on being recorded in the audit trail. This can't be undone.`
+			)
+		)
+			return;
+		run(async () => {
+			detail = await call(
+				api.POST('/api/schedules/{id}/history', {
+					params: { path: { id: schedule.id } },
+					body: { reason: reason || null }
+				})
+			);
+			await invalidate('app:schedule');
+		});
+	}
+
 	function copy() {
 		run(async () => {
 			const row = await call(
@@ -269,6 +300,12 @@
 	}
 
 	const auditField = (field: string) => (field === 'backup' ? 'Backup' : 'Provider');
+	/** What an audit entry did, in words. */
+	function auditChange(a: (typeof data.audit)[number]): string {
+		if (a.field === 'import') return 'Imported history';
+		if (a.field === 'history') return 'Moved to history';
+		return `${auditField(a.field)}: ${nameOf(a.oldProviderId)} → ${nameOf(a.newProviderId)}`;
+	}
 	const nameOf = (id: number | null | undefined) =>
 		id == null ? '—' : (providerName.get(id) ?? `#${id}`);
 </script>
@@ -291,19 +328,24 @@
 		<h1>{schedule.name ?? `Schedule #${schedule.id}`}</h1>
 		<button class="link small" onclick={startRename}>Rename</button>
 	{/if}
-	<span class="badge" class:ok={isPublished}>{schedule.status}</span>
+	<span class="badge" class:ok={isPublished} class:accent={isHistory}>{schedule.status}</span>
 </div>
 
 <div class="row actions">
-	<button onclick={resolve} disabled={busy}>
-		{resolving ? `Re-solving… ${elapsed} s` : 'Re-solve (keeps pins)'}
-	</button>
-	<button onclick={copy} disabled={busy}>Copy as draft</button>
-	{#if !isPublished}
-		<button class="primary" onclick={publish} disabled={busy || !detail.evaluation.isFeasible}>
+	{#if !isHistory}
+		<button onclick={resolve} disabled={busy}>
+			{resolving ? `Re-solving… ${elapsed} s` : 'Re-solve (keeps pins)'}
+		</button>
+		<button onclick={copy} disabled={busy}>Copy as draft</button>
+	{/if}
+	{#if !isOfRecord}
+		<button class="primary" onclick={publish} disabled={busy || !detail.evaluation?.isFeasible}>
 			Publish
 		</button>
 		<button class="danger" onclick={remove} disabled={busy}>Delete</button>
+	{/if}
+	{#if canMoveToHistory}
+		<button onclick={moveToHistory} disabled={busy}>Move to history</button>
 	{/if}
 	<label class="row small muted">
 		<input type="checkbox" bind:checked={showBackups} /> Show backups
@@ -313,9 +355,14 @@
 {#if error}<p class="error" role="alert">{error}</p>{/if}
 {#if outcome}<SolveOutcomeView {outcome} />{/if}
 
-{#if isPublished}
+{#if isOfRecord}
 	<p class="notice small row">
-		This schedule is published. Changes are recorded in the audit trail.
+		{#if isHistory}
+			This schedule is history: a record of past coverage, not checked against the current rules.
+			Changes are recorded in the audit trail.
+		{:else}
+			This schedule is published. Changes are recorded in the audit trail.
+		{/if}
 		<label class="row">
 			Reason for changes <input bind:value={reason} placeholder="optional" size="30" />
 		</label>
@@ -350,7 +397,11 @@
 								{@const host =
 									f.coveredWithId == null ? undefined : facilityById.get(f.coveredWithId)}
 								{@const withHost = hostProvider(f.id, date)}
-								<td class:closed={closed && !slot} class:empty={!closed && !slot}>
+								<td
+									class:closed={closed && !slot}
+									class:empty={!closed && !slot}
+									class:missing={missing.has(`${f.id}|${date}`)}
+								>
 									{#if closed && !slot}
 										<span class="muted small">{closed}</span>
 									{:else}
@@ -393,7 +444,7 @@
 													via {host.code}
 												</span>
 											{/if}
-											{#if slot}
+											{#if slot && !isHistory}
 												<button
 													class="pin"
 													class:on={slot.pinned}
@@ -442,38 +493,71 @@
 	</div>
 
 	<aside>
-		<section class="card">
-			<h2>Score</h2>
-			<p class="total">
-				<span class="num">{detail.evaluation.totalCost}</span>
-				<span class="muted small">lower is better</span>
-			</p>
-			{#if !detail.evaluation.isFeasible}
-				<div class="error">
-					<strong>Breaks hard rules:</strong>
-					<ul>
-						{#each detail.evaluation.violations as v, i (i)}<li>{v.description}</li>{/each}
-					</ul>
-				</div>
-			{/if}
-			{#if costByRule.length > 0}
-				<table class="small full">
-					<tbody>
-						{#each costByRule as [rule, cost] (rule)}
-							<tr><td>{ruleLabel(rule)}</td><td class="num">{cost}</td></tr>
-						{/each}
-					</tbody>
-				</table>
-			{/if}
-			{#if detail.evaluation.backupWarnings.length > 0}
-				<div class="notice small warnings">
-					<strong>Backups</strong>
-					<ul>
-						{#each detail.evaluation.backupWarnings as w, i (i)}<li>{w}</li>{/each}
-					</ul>
-				</div>
-			{/if}
-		</section>
+		{#if isHistory}
+			<section class="card">
+				<h2>Not scored</h2>
+				<p class="small muted">
+					History records what happened. It isn't checked against today's rules, but it still counts
+					toward balancing in later months.
+				</p>
+				{#if detail.missingDays.length === 0}
+					<p class="small">
+						<span class="badge ok">Complete</span> Every facility-day that needed coverage has a provider.
+					</p>
+				{:else}
+					<div class="error small">
+						<strong>
+							{detail.missingDays.length} facility-day{detail.missingDays.length === 1 ? '' : 's'} with
+							no provider
+						</strong>
+						<p>
+							Balancing counts a missing day as nobody working it. Add the provider if it is known.
+						</p>
+						<ul class="missing-list">
+							{#each detail.missingDays as m (`${m.facilityId}|${m.date}`)}
+								<li>
+									{shortDate(m.date)}, {facilityById.get(m.facilityId)?.name ?? `#${m.facilityId}`}
+								</li>
+							{/each}
+						</ul>
+					</div>
+				{/if}
+			</section>
+		{/if}
+		{#if detail.evaluation}
+			<section class="card">
+				<h2>Score</h2>
+				<p class="total">
+					<span class="num">{detail.evaluation.totalCost}</span>
+					<span class="muted small">lower is better</span>
+				</p>
+				{#if !detail.evaluation.isFeasible}
+					<div class="error">
+						<strong>Breaks hard rules:</strong>
+						<ul>
+							{#each detail.evaluation.violations as v, i (i)}<li>{v.description}</li>{/each}
+						</ul>
+					</div>
+				{/if}
+				{#if costByRule.length > 0}
+					<table class="small full">
+						<tbody>
+							{#each costByRule as [rule, cost] (rule)}
+								<tr><td>{ruleLabel(rule)}</td><td class="num">{cost}</td></tr>
+							{/each}
+						</tbody>
+					</table>
+				{/if}
+				{#if detail.evaluation.backupWarnings.length > 0}
+					<div class="notice small warnings">
+						<strong>Backups</strong>
+						<ul>
+							{#each detail.evaluation.backupWarnings as w, i (i)}<li>{w}</li>{/each}
+						</ul>
+					</div>
+				{/if}
+			</section>
+		{/if}
 
 		<section class="card">
 			<h2>Per provider</h2>
@@ -482,7 +566,7 @@
 					<tr>
 						<th>Provider</th><th class="num">Days</th><th class="num">Wknd</th><th class="num">
 							Hol
-						</th><th class="num">Cost</th>
+						</th>{#if !isHistory}<th class="num">Cost</th>{/if}
 					</tr>
 				</thead>
 				<tbody>
@@ -495,7 +579,7 @@
 							<td class="num">{row.days}</td>
 							<td class="num">{row.weekend}</td>
 							<td class="num">{row.holidays}</td>
-							<td class="num">{row.cost}</td>
+							{#if !isHistory}<td class="num">{row.cost}</td>{/if}
 						</tr>
 					{/each}
 				</tbody>
@@ -506,12 +590,12 @@
 			</p>
 		</section>
 
-		{#if detail.evaluation.costs.length > 0}
+		{#if costs.length > 0}
 			<section class="card">
 				<details>
-					<summary>All costs ({detail.evaluation.costs.length})</summary>
+					<summary>All costs ({costs.length})</summary>
 					<ul class="small costs">
-						{#each [...detail.evaluation.costs].sort((a, b) => b.cost - a.cost) as c, i (i)}
+						{#each [...costs].sort((a, b) => b.cost - a.cost) as c, i (i)}
 							<li><span class="num">{c.cost}</span> {c.description}</li>
 						{/each}
 					</ul>
@@ -532,9 +616,13 @@
 				<tr>
 					<td>{new Date(a.changedAt).toLocaleString()}</td>
 					<td>{a.changedBy}</td>
-					<td>{shortDate(a.date)}</td>
-					<td>{data.facilities.find((f) => f.id === a.facilityId)?.name ?? `#${a.facilityId}`}</td>
-					<td>{auditField(a.field)}: {nameOf(a.oldProviderId)} → {nameOf(a.newProviderId)}</td>
+					<td>{a.date ? shortDate(a.date) : ''}</td>
+					<td>
+						{a.facilityId == null
+							? ''
+							: (data.facilities.find((f) => f.id === a.facilityId)?.name ?? `#${a.facilityId}`)}
+					</td>
+					<td>{auditChange(a)}</td>
 					<td>{a.reason ?? ''}</td>
 				</tr>
 			{/each}
@@ -595,6 +683,18 @@
 
 	.grid td.empty {
 		background: var(--danger-soft) !important;
+	}
+
+	/* History: a day that needed coverage and has no provider. */
+	.grid td.missing {
+		box-shadow: inset 0 0 0 2px var(--danger);
+	}
+
+	.missing-list {
+		max-height: 12rem;
+		overflow-y: auto;
+		margin: 0.25rem 0 0;
+		padding-left: 1.1rem;
 	}
 
 	.grid td.closed {

@@ -1059,123 +1059,6 @@
         }
       }
     },
-    "/api/coverage/actuals": {
-      "get": {
-        "tags": [
-          "Coverage"
-        ],
-        "operationId": "ListActuals",
-        "parameters": [
-          {
-            "name": "from",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "date"
-            }
-          },
-          {
-            "name": "to",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "date"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/ActualCoverageRow"
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/coverage/actuals/{facilityId}/{date}": {
-      "put": {
-        "tags": [
-          "Coverage"
-        ],
-        "operationId": "RecordActual",
-        "parameters": [
-          {
-            "name": "facilityId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "format": "int32"
-            }
-          },
-          {
-            "name": "date",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "date"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ActualInput"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "204": {
-            "description": "No Content"
-          }
-        }
-      },
-      "delete": {
-        "tags": [
-          "Coverage"
-        ],
-        "operationId": "RemoveActual",
-        "parameters": [
-          {
-            "name": "facilityId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "format": "int32"
-            }
-          },
-          {
-            "name": "date",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "date"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "No Content"
-          }
-        }
-      }
-    },
     "/api/coverage/import": {
       "post": {
         "tags": [
@@ -1581,6 +1464,47 @@
         }
       }
     },
+    "/api/schedules/{id}/history": {
+      "post": {
+        "tags": [
+          "Schedules"
+        ],
+        "operationId": "MoveScheduleToHistory",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReasonInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleDetailDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/schedules/{id}/copy": {
       "post": {
         "tags": [
@@ -1770,62 +1694,6 @@
   },
   "components": {
     "schemas": {
-      "ActualCoverageRow": {
-        "required": [
-          "facilityId",
-          "date",
-          "providerId",
-          "source",
-          "note",
-          "recordedAt"
-        ],
-        "type": "object",
-        "properties": {
-          "facilityId": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "date": {
-            "type": "string",
-            "format": "date"
-          },
-          "providerId": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "source": {
-            "$ref": "#/components/schemas/CoverageSource"
-          },
-          "note": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
-          "recordedAt": {
-            "type": "string"
-          }
-        }
-      },
-      "ActualInput": {
-        "required": [
-          "providerId",
-          "note"
-        ],
-        "type": "object",
-        "properties": {
-          "providerId": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "note": {
-            "type": [
-              "null",
-              "string"
-            ]
-          }
-        }
-      },
       "Assignment": {
         "required": [
           "facilityId",
@@ -1872,11 +1740,17 @@
             "format": "int32"
           },
           "facilityId": {
-            "type": "integer",
+            "type": [
+              "null",
+              "integer"
+            ],
             "format": "int32"
           },
           "date": {
-            "type": "string",
+            "type": [
+              "null",
+              "string"
+            ],
             "format": "date"
           },
           "field": {
@@ -2092,12 +1966,6 @@
           }
         }
       },
-      "CoverageSource": {
-        "enum": [
-          "Manual",
-          "Import"
-        ]
-      },
       "CsvError": {
         "required": [
           "line",
@@ -2208,6 +2076,23 @@
             "items": {
               "type": "string"
             }
+          }
+        }
+      },
+      "FacilityDay": {
+        "required": [
+          "facilityId",
+          "date"
+        ],
+        "type": "object",
+        "properties": {
+          "facilityId": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "date": {
+            "type": "string",
+            "format": "date"
           }
         }
       },
@@ -2428,6 +2313,43 @@
           }
         }
       },
+      "ImportMonthDto": {
+        "required": [
+          "year",
+          "month",
+          "scheduleId",
+          "added",
+          "missingDays"
+        ],
+        "type": "object",
+        "properties": {
+          "year": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "month": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "scheduleId": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "added": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "missingDays": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FacilityDay"
+            }
+          }
+        }
+      },
       "ImportResult": {
         "required": [
           "dryRun",
@@ -2436,7 +2358,8 @@
           "from",
           "to",
           "errors",
-          "historyStartSetTo"
+          "historyStartSetTo",
+          "months"
         ],
         "type": "object",
         "properties": {
@@ -2477,6 +2400,12 @@
               "string"
             ],
             "format": "date"
+          },
+          "months": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportMonthDto"
+            }
           }
         }
       },
@@ -2586,6 +2515,20 @@
           "noBalancing": {
             "type": "boolean",
             "default": false
+          }
+        }
+      },
+      "ReasonInput": {
+        "required": [
+          "reason"
+        ],
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -2729,7 +2672,8 @@
         "required": [
           "schedule",
           "slots",
-          "evaluation"
+          "evaluation",
+          "missingDays"
         ],
         "type": "object",
         "properties": {
@@ -2743,7 +2687,20 @@
             }
           },
           "evaluation": {
-            "$ref": "#/components/schemas/EvaluationDto"
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/EvaluationDto"
+              }
+            ]
+          },
+          "missingDays": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FacilityDay"
+            }
           }
         }
       },
@@ -2788,13 +2745,23 @@
               "null",
               "string"
             ]
+          },
+          "historyAt": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "isOfRecord": {
+            "type": "boolean"
           }
         }
       },
       "ScheduleStatus": {
         "enum": [
           "Draft",
-          "Published"
+          "Published",
+          "History"
         ]
       },
       "ScoringWeights": {

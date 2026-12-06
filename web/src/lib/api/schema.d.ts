@@ -356,38 +356,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/coverage/actuals": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["ListActuals"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/coverage/actuals/{facilityId}/{date}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put: operations["RecordActual"];
-        post?: never;
-        delete: operations["RemoveActual"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/coverage/import": {
         parameters: {
             query?: never;
@@ -532,6 +500,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/schedules/{id}/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["MoveScheduleToHistory"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/schedules/{id}/copy": {
         parameters: {
             query?: never;
@@ -616,22 +600,6 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
-        ActualCoverageRow: {
-            /** Format: int32 */
-            facilityId: number;
-            /** Format: date */
-            date: string;
-            /** Format: int32 */
-            providerId: number;
-            source: components["schemas"]["CoverageSource"];
-            note: null | string;
-            recordedAt: string;
-        };
-        ActualInput: {
-            /** Format: int32 */
-            providerId: number;
-            note: null | string;
-        };
         Assignment: {
             /** Format: int32 */
             facilityId: number;
@@ -646,9 +614,9 @@ export interface components {
             /** Format: int32 */
             scheduleId: number;
             /** Format: int32 */
-            facilityId: number;
+            facilityId: null | number;
             /** Format: date */
-            date: string;
+            date: null | string;
             field: string;
             /** Format: int32 */
             oldProviderId: null | number;
@@ -703,8 +671,6 @@ export interface components {
             cost: number;
             description: string;
         };
-        /** @enum {unknown} */
-        CoverageSource: "Manual" | "Import";
         CsvError: {
             /** Format: int32 */
             line: number;
@@ -735,6 +701,12 @@ export interface components {
             costs: components["schemas"]["CostItem"][];
             violations: components["schemas"]["Violation"][];
             backupWarnings: string[];
+        };
+        FacilityDay: {
+            /** Format: int32 */
+            facilityId: number;
+            /** Format: date */
+            date: string;
         };
         FacilityInput: {
             name: string;
@@ -798,6 +770,17 @@ export interface components {
             date: string;
             name: string;
         };
+        ImportMonthDto: {
+            /** Format: int32 */
+            year: number;
+            /** Format: int32 */
+            month: number;
+            /** Format: int32 */
+            scheduleId: null | number;
+            /** Format: int32 */
+            added: number;
+            missingDays: components["schemas"]["FacilityDay"][];
+        };
         ImportResult: {
             dryRun: boolean;
             /** Format: int32 */
@@ -811,6 +794,7 @@ export interface components {
             errors: components["schemas"]["CsvError"][];
             /** Format: date */
             historyStartSetTo: null | string;
+            months: components["schemas"]["ImportMonthDto"][];
         };
         LoginRequest: {
             username: string;
@@ -841,6 +825,9 @@ export interface components {
             notes: null | string;
             /** @default false */
             noBalancing: boolean;
+        };
+        ReasonInput: {
+            reason: null | string;
         };
         ResolveRequest: {
             /** Format: double */
@@ -876,7 +863,8 @@ export interface components {
         ScheduleDetailDto: {
             schedule: components["schemas"]["ScheduleRow"];
             slots: components["schemas"]["SlotDto"][];
-            evaluation: components["schemas"]["EvaluationDto"];
+            evaluation: null | components["schemas"]["EvaluationDto"];
+            missingDays: components["schemas"]["FacilityDay"][];
         };
         ScheduleRow: {
             /** Format: int32 */
@@ -889,9 +877,11 @@ export interface components {
             name: null | string;
             createdAt: string;
             publishedAt: null | string;
+            historyAt?: null | string;
+            isOfRecord?: boolean;
         };
         /** @enum {unknown} */
-        ScheduleStatus: "Draft" | "Published";
+        ScheduleStatus: "Draft" | "Published" | "History";
         ScoringWeights: {
             /**
              * Format: int32
@@ -1787,75 +1777,6 @@ export interface operations {
             };
         };
     };
-    ListActuals: {
-        parameters: {
-            query: {
-                from: string;
-                to: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ActualCoverageRow"][];
-                };
-            };
-        };
-    };
-    RecordActual: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                facilityId: number;
-                date: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ActualInput"];
-            };
-        };
-        responses: {
-            /** @description No Content */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    RemoveActual: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                facilityId: number;
-                date: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description No Content */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
     ImportHistory: {
         parameters: {
             query?: {
@@ -2089,6 +2010,32 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduleDetailDto"];
+                };
+            };
+        };
+    };
+    MoveScheduleToHistory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReasonInput"];
+            };
+        };
         responses: {
             /** @description OK */
             200: {

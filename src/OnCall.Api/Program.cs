@@ -21,6 +21,7 @@ var dbPath = Path.GetFullPath(builder.Configuration["Database:Path"] ?? "data/on
 Directory.CreateDirectory(Path.GetDirectoryName(dbPath)!);
 var db = Db.ForFile(dbPath);
 builder.Services.AddSingleton(db);
+builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<ReferenceStore>();
 builder.Services.AddSingleton<PreferenceStore>();
 builder.Services.AddSingleton<RuleStore>();
