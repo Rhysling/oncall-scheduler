@@ -41,7 +41,7 @@ public static class WeekendRules
     {
         var pairs = new List<HandoffPair>();
         foreach (var w in WeekendsAround(problem).Where(w => w.Days.Any(problem.IsInMonth)))
-        foreach (var f in problem.Facilities)
+        foreach (var f in problem.Facilities.Where(f => !problem.IsLinked(f.Id))) // a linked facility follows its host
         foreach (var (a, b) in new[] { (w.Friday, w.Saturday), (w.Saturday, w.Sunday) })
         {
             if (!problem.IsKnownDay(a) || !problem.IsKnownDay(b)) continue;

@@ -90,6 +90,8 @@ public sealed class ScheduleStore(Db db)
     /// Placing a no-balancing provider pins the slot: their rule then requires it (see
     /// <see cref="ScheduleProblem.IsNoBalancingAllowed"/>). On a published schedule the change is audited, and
     /// <paramref name="changedBy"/> is required.
+    /// A facility covered with this one (<see cref="Facility.CoveredWithId"/>) follows it: if its slot had the same
+    /// provider as this one, it gets the new provider too (or is removed with it), audited the same way.
     /// </summary>
     public void SetProvider(int scheduleId, int facilityId, DateOnly date, int? providerId, string changedBy = "admin", string? reason = null)
     {
@@ -97,9 +99,24 @@ public sealed class ScheduleStore(Db db)
         s.Begin();
         var schedule = Header(s, scheduleId);
         RequireInMonth(schedule.Year, schedule.Month, date);
-        var old = s.Scalar<long?>("SELECT provider_id FROM schedule_assignment WHERE schedule_id = $s AND facility_id = $f AND date = $d",
-            ("$s", scheduleId), ("$f", facilityId), ("$d", date));
+        var old = ProviderAt(s, scheduleId, facilityId, date);
         if (old == providerId) { s.Commit(); return; }
+
+        var linked = s.Scalar<long?>("SELECT id FROM facility WHERE covered_with_id = $f", ("$f", facilityId));
+        if (linked is not null && old is not null && ProviderAt(s, scheduleId, (int)linked, date) == old)
+            Set(s, schedule, (int)linked, date, old, providerId, changedBy, reason);
+        Set(s, schedule, facilityId, date, old, providerId, changedBy, reason);
+        s.Commit();
+    }
+
+    private static int? ProviderAt(DbSession s, int scheduleId, int facilityId, DateOnly date) =>
+        (int?)s.Scalar<long?>("SELECT provider_id FROM schedule_assignment WHERE schedule_id = $s AND facility_id = $f AND date = $d",
+            ("$s", scheduleId), ("$f", facilityId), ("$d", date));
+
+    private static void Set(DbSession s, ScheduleRow schedule, int facilityId, DateOnly date, int? old, int? providerId,
+        string changedBy, string? reason)
+    {
+        var scheduleId = schedule.Id;
 
         if (providerId is null)
             s.Execute("DELETE FROM schedule_assignment WHERE schedule_id = $s AND facility_id = $f AND date = $d",
@@ -118,8 +135,7 @@ public sealed class ScheduleStore(Db db)
                 """, ("$s", scheduleId), ("$f", facilityId), ("$d", date), ("$p", providerId));
 
         if (schedule.Status == ScheduleStatus.Published)
-            Audit(s, scheduleId, facilityId, date, "provider", (int?)old, providerId, changedBy, reason);
-        s.Commit();
+            Audit(s, scheduleId, facilityId, date, "provider", old, providerId, changedBy, reason);
     }
 
     /// <summary>Sets or clears the backup for a covered facility-day. Audited on a published schedule.</summary>

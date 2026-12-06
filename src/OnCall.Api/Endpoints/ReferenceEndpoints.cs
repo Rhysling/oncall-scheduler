@@ -11,7 +11,11 @@ namespace OnCall.Api.Endpoints;
 /// </param>
 public sealed record ProviderInput(string Name, string ShortName, string? Notes, bool NoBalancing = false);
 /// <param name="Code">2–5 characters, unique among facilities (ignoring case).</param>
-public sealed record FacilityInput(string Name, string Code, DateOnly? ActiveFrom, DateOnly? ActiveTo, string? Notes);
+/// <param name="CoveredWithId">
+/// The facility this one is covered with: on days no no-balancing provider covers it, the provider covering that
+/// facility covers both. Omitted = none. One level only, and a facility can have only one facility covered with it.
+/// </param>
+public sealed record FacilityInput(string Name, string Code, DateOnly? ActiveFrom, DateOnly? ActiveTo, string? Notes, int? CoveredWithId = null);
 public sealed record FtePeriodDto(DateOnly From, DateOnly? To, int FtePercent);
 public sealed record HolidayInput(string Name);
 public sealed record ClosureInput(string? Reason);
@@ -51,12 +55,12 @@ public static class ReferenceEndpoints
         facilities.MapGet("/", (ReferenceStore s) => TypedResults.Ok(s.Facilities())).WithName("ListFacilities");
         facilities.MapPost("/", (FacilityInput input, ReferenceStore s) =>
         {
-            var id = s.AddFacility(input.Name, input.Code, input.ActiveFrom, input.ActiveTo, input.Notes);
+            var id = s.AddFacility(input.Name, input.Code, input.ActiveFrom, input.ActiveTo, input.Notes, input.CoveredWithId);
             return TypedResults.Created($"/api/facilities/{id}", s.Facilities().Single(f => f.Id == id));
         }).WithName("AddFacility");
         facilities.MapPut("/{id:int}", (int id, FacilityInput input, ReferenceStore s) =>
         {
-            s.UpdateFacility(new FacilityRow(id, input.Name, input.Code, input.ActiveFrom, input.ActiveTo, input.Notes));
+            s.UpdateFacility(new FacilityRow(id, input.Name, input.Code, input.ActiveFrom, input.ActiveTo, input.Notes, input.CoveredWithId));
             return TypedResults.NoContent();
         }).WithName("UpdateFacility");
         facilities.MapDelete("/{id:int}", (int id, ReferenceStore s) => { s.DeleteFacility(id); return TypedResults.NoContent(); })

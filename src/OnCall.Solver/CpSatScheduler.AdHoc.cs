@@ -12,7 +12,7 @@ public static partial class CpSatScheduler
     /// Day-of-week rules need nothing here: they already flow through the date preferences.
     /// </summary>
     private static void AddAdHocRules(ScheduleProblem problem, CpModel model,
-        ILookup<(int, DateOnly), BoolVar> byProviderDay, LinearExprBuilder objective)
+        ILookup<(int P, DateOnly D), BoolVar> dayLits, LinearExprBuilder objective)
     {
         var checks = AdHocChecks.For(problem);
         if (checks.Count == 0) return;
@@ -22,14 +22,14 @@ public static partial class CpSatScheduler
         BoolVar? Works(int providerId, DateOnly d)
         {
             if (worksCache.TryGetValue((providerId, d), out var cached)) return cached;
-            var vars = byProviderDay[(providerId, d)].ToList();
+            var vars = dayLits[(providerId, d)].ToList();
             BoolVar? result = vars.Count switch
             {
                 0 => null,
                 1 => vars[0],
                 _ => model.NewBoolVar($"works_p{providerId}_{d:yyyyMMdd}"),
             };
-            if (vars.Count > 1) model.Add(result! == LinearExpr.Sum(vars)); // at most one facility per day
+            if (vars.Count > 1) model.Add(result! == LinearExpr.Sum(vars)); // at most one day literal is true
             return worksCache[(providerId, d)] = result;
         }
 
@@ -80,7 +80,7 @@ public static partial class CpSatScheduler
                 }
                 case MonthlyCountCheck c:
                 {
-                    var vars = problem.Days.SelectMany(d => byProviderDay[(c.Limit.ProviderId, d)]).ToList();
+                    var vars = problem.Days.SelectMany(d => dayLits[(c.Limit.ProviderId, d)]).ToList();
                     var count = LinearExpr.Sum(vars);
                     if (hard)
                     {

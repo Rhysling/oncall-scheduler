@@ -8,7 +8,12 @@ namespace OnCall.Domain;
 public sealed record Provider(int Id, string Name, string ShortName, bool NoBalancing = false);
 
 /// <param name="Code">Short abbreviation (see <see cref="EntityCode"/>), unique among facilities.</param>
-public sealed record Facility(int Id, string Name, string Code);
+/// <param name="CoveredWithId">
+/// The facility this one is covered with, or null. A linked facility is covered by a no-balancing provider on their
+/// own, or otherwise by the provider covering the facility it is covered with, who then covers both that day. See
+/// <see cref="ScheduleProblem.HostOf"/>.
+/// </param>
+public sealed record Facility(int Id, string Name, string Code, int? CoveredWithId = null);
 
 /// <summary>
 /// The short code that identifies a facility: 2–5 characters after trimming, required, and unique among

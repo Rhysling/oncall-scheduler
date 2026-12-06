@@ -9,7 +9,9 @@ public sealed record CsvError(int Line, string Message);
 /// <summary>
 /// Parses history CSV: a header row naming the columns date, facility and provider (any order, any case), then
 /// one row per covered facility-day. Facilities are matched by code or name, providers by short name or name, ignoring
-/// case. Dates are yyyy-MM-dd or M/d/yyyy. Quoted fields ("Smith, Jane") are supported.
+/// case. Dates are yyyy-MM-dd or M/d/yyyy. Quoted fields ("Smith, Jane") are supported. A provider covers one facility
+/// a day, or a facility and the one covered with it (<paramref name="hostOf"/>: linked facility → host). History
+/// records what happened, so nothing else about linked facilities is checked.
 /// </summary>
 public static class HistoryCsv
 {
@@ -17,7 +19,7 @@ public static class HistoryCsv
 
     public static (List<Assignment> Rows, List<CsvError> Errors) Parse(
         string text, IReadOnlyList<(int Id, string Name, string ShortName)> providers,
-        IReadOnlyList<(int Id, string Name, string Code)> facilities)
+        IReadOnlyList<(int Id, string Name, string Code)> facilities, IReadOnlyDictionary<int, int>? hostOf = null)
     {
         var providerIndex = Index(providers);
         var facilityIndex = Index(facilities);
@@ -63,8 +65,10 @@ public static class HistoryCsv
             rows.Add(new Assignment(facilityId, date, providerId));
         }
 
-        // A provider can't cover two facilities on the same day.
-        foreach (var clash in rows.GroupBy(r => (r.ProviderId, r.Date)).Where(g => g.Count() > 1))
+        // A provider can't cover two facilities on the same day, unless one is covered with the other.
+        bool Together(IReadOnlyList<Assignment> g) => g.Count == 2 && hostOf is not null
+            && g.Any(a => hostOf.TryGetValue(a.FacilityId, out var h) && g.Any(b => b.FacilityId == h));
+        foreach (var clash in rows.GroupBy(r => (r.ProviderId, r.Date)).Where(g => g.Count() > 1 && !Together(g.ToList())))
         {
             var name = providerName[clash.Key.ProviderId];
             errors.Add(new CsvError(seen[(clash.First().FacilityId, clash.Key.Date)].Line,

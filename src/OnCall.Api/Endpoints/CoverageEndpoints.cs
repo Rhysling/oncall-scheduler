@@ -39,8 +39,10 @@ public static class CoverageEndpoints
             var text = await reader.ReadToEndAsync();
 
             var providers = reference.Providers().Select(p => (p.Id, p.Name, p.ShortName)).ToList();
-            var facilities = reference.Facilities().Select(f => (f.Id, f.Name, f.Code)).ToList();
-            var (rows, errors) = HistoryCsv.Parse(text, providers, facilities);
+            var facilityRows = reference.Facilities();
+            var facilities = facilityRows.Select(f => (f.Id, f.Name, f.Code)).ToList();
+            var hostOf = facilityRows.Where(f => f.CoveredWithId is not null).ToDictionary(f => f.Id, f => f.CoveredWithId!.Value);
+            var (rows, errors) = HistoryCsv.Parse(text, providers, facilities, hostOf);
             DateOnly? from = rows.Count > 0 ? rows.Min(r => r.Date) : null;
             DateOnly? to = rows.Count > 0 ? rows.Max(r => r.Date) : null;
 

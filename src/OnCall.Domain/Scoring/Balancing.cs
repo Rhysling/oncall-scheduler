@@ -40,6 +40,9 @@ public sealed record BalanceRow(int ProviderId, int Count, int TargetTenths, int
 /// they cover this month are taken out of the total. The solver places them first, so by the time it balances
 /// the rest, that total is fixed again.
 ///
+/// Linked facilities (<see cref="Facility.CoveredWithId"/>) are left out altogether, in history too: a balanced
+/// provider covers one only together with its host, so a day covering both counts once, through the host.
+///
 /// Cost of a rule = weight × (sum of all providers' deviations + the largest deviation), in tenths of a day.
 /// </summary>
 public static class Balancing
@@ -87,15 +90,15 @@ public static class Balancing
 
         // History by no-balancing providers (and by providers no longer loaded) is not counted.
         var history = problem.History
-            .Where(a => a.Date >= start && a.Date < problem.FirstDay && Matches(problem, rule.Filter, a.Date))
+            .Where(a => a.Date >= start && a.Date < problem.FirstDay && Matches(problem, rule.Filter, a.Date) && !problem.IsLinked(a.FacilityId))
             .GroupBy(a => a.ProviderId)
             .ToDictionary(g => g.Key, g => g.Count());
 
         var currentToFill = problem.Days
             .Where(d => Matches(problem, rule.Filter, d))
-            .Sum(d => problem.Facilities.Count(f => problem.RequiresCoverage(f.Id, d)));
+            .Sum(d => problem.Facilities.Count(f => problem.RequiresCoverage(f.Id, d) && !problem.IsLinked(f.Id)));
         var coveredByNoBalancing = currentMonth
-            .Where(a => problem.IsNoBalancing(a.ProviderId) && problem.IsInMonth(a.Date)
+            .Where(a => problem.IsNoBalancing(a.ProviderId) && problem.IsInMonth(a.Date) && !problem.IsLinked(a.FacilityId)
                         && Matches(problem, rule.Filter, a.Date) && problem.RequiresCoverage(a.FacilityId, a.Date))
             .Select(a => (a.FacilityId, a.Date))
             .Distinct()
@@ -116,7 +119,7 @@ public static class Balancing
     {
         var schedule = currentMonth as IReadOnlyCollection<Assignment> ?? currentMonth.ToList();
         var current = schedule
-            .Where(a => problem.IsInMonth(a.Date) && Matches(problem, rule.Filter, a.Date))
+            .Where(a => problem.IsInMonth(a.Date) && Matches(problem, rule.Filter, a.Date) && !problem.IsLinked(a.FacilityId))
             .GroupBy(a => a.ProviderId)
             .ToDictionary(g => g.Key, g => g.Count());
 

@@ -60,12 +60,28 @@
 		return closures.has(key) ? (closures.get(key) ?? 'Closed') : null;
 	}
 
-	/** Where each provider works each day, to label the choices in a cell. */
+	const facilityById = $derived(new Map(data.facilities.map((f) => [f.id, f])));
+	const noBalancing = $derived(data.providers.filter((p) => p.noBalancing));
+
+	/**
+	 * Where each provider works each day, to label the choices in a cell. On a day covering a facility and the
+	 * one covered with it, the host facility (the linked one counts through it).
+	 */
 	const workingAt = $derived.by(() => {
 		const map = new Map<string, number>();
-		for (const s of detail.slots) map.set(`${s.providerId}|${s.date}`, s.facilityId);
+		for (const s of detail.slots) {
+			const key = `${s.providerId}|${s.date}`;
+			if (!map.has(key) || facilityById.get(s.facilityId)?.coveredWithId == null)
+				map.set(key, s.facilityId);
+		}
 		return map;
 	});
+
+	/** For a facility covered with another on a date: the provider at that other facility, if any. */
+	function hostProvider(facilityId: number, date: string): number | undefined {
+		const host = facilityById.get(facilityId)?.coveredWithId;
+		return host == null ? undefined : slots.get(`${host}|${date}`)?.providerId;
+	}
 
 	/** Costs attached to a cell: the facility's own, plus date costs of whoever works it. */
 	const cellCosts = $derived.by(() => {
@@ -104,9 +120,12 @@
 				}
 			])
 		);
+		// A day covering a facility and the one covered with it counts once.
+		const counted = new Set<string>();
 		for (const s of detail.slots) {
 			const row = rows.get(s.providerId);
-			if (!row) continue;
+			if (!row || counted.has(`${s.providerId}|${s.date}`)) continue;
+			counted.add(`${s.providerId}|${s.date}`);
 			row.days++;
 			if (isWeekend(s.date)) row.weekend++;
 			if (holidays.has(s.date)) row.holidays++;
@@ -328,6 +347,9 @@
 								{@const closed = closedReason(f.id, date)}
 								{@const slot = slots.get(`${f.id}|${date}`)}
 								{@const cost = cellCosts.get(`${f.id}|${date}`)}
+								{@const host =
+									f.coveredWithId == null ? undefined : facilityById.get(f.coveredWithId)}
+								{@const withHost = hostProvider(f.id, date)}
 								<td class:closed={closed && !slot} class:empty={!closed && !slot}>
 									{#if closed && !slot}
 										<span class="muted small">{closed}</span>
@@ -340,15 +362,37 @@
 												onchange={(e) => setProvider(f.id, date, e.currentTarget.value)}
 											>
 												<option value="">— none —</option>
-												{#each data.providers as p (p.id)}
-													{@const elsewhere = workingAt.get(`${p.id}|${date}`)}
-													<option value={p.id}>
-														{p.name}{elsewhere != null && elsewhere !== f.id
-															? ` (at ${data.facilities.find((x) => x.id === elsewhere)?.code})`
-															: ''}
-													</option>
-												{/each}
+												{#if host}
+													<!-- Covered with another facility: its provider, or a no-balancing provider alone. -->
+													{#if withHost != null}
+														<option value={withHost}>
+															{providerName.get(withHost)} (with {host.code})
+														</option>
+													{/if}
+													{#each noBalancing as p (p.id)}
+														{#if p.id !== withHost}<option value={p.id}>{p.name} (NB)</option>{/if}
+													{/each}
+													{#if slot && slot.providerId !== withHost && !noBalancing.some((p) => p.id === slot.providerId)}
+														<option value={slot.providerId}>
+															{providerName.get(slot.providerId)}
+														</option>
+													{/if}
+												{:else}
+													{#each data.providers as p (p.id)}
+														{@const elsewhere = workingAt.get(`${p.id}|${date}`)}
+														<option value={p.id}>
+															{p.name}{elsewhere != null && elsewhere !== f.id
+																? ` (at ${data.facilities.find((x) => x.id === elsewhere)?.code})`
+																: ''}
+														</option>
+													{/each}
+												{/if}
 											</select>
+											{#if host && slot && slot.providerId === withHost}
+												<span class="via small muted" title="Covered with {host.name}">
+													via {host.code}
+												</span>
+											{/if}
 											{#if slot}
 												<button
 													class="pin"
@@ -567,6 +611,10 @@
 		display: flex;
 		gap: 0.3rem;
 		align-items: center;
+	}
+
+	.via {
+		white-space: nowrap;
 	}
 
 	.cell select {

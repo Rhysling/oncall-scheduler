@@ -1,10 +1,10 @@
 # OnCall Scheduler — Architecture & Decisions
 
-Status: draft, 2026-12-04; no-balancing providers added 2026-12-05. Sources: [preliminary-plan.md](preliminary-plan.md), [preliminary-plan-answers.md](preliminary-plan-answers.md), and the "Provider Scheduling Modification" request (2026-12-05).
+Status: draft, 2026-12-04; no-balancing providers added 2026-12-05; linked facilities ("covered with") added 2026-12-06. Sources: [preliminary-plan.md](preliminary-plan.md), [preliminary-plan-answers.md](preliminary-plan-answers.md), the "Provider Scheduling Modification" request (2026-12-05), and the "Multi-Coverage Modification" request (2026-12-06).
 
 ## 1. Requirements as understood
 
-- **Unit of coverage:** one calendar day, at one facility, by one provider. Every facility needs exactly one provider on each day it requires coverage. A facility can be marked as not needing coverage on particular dates. A provider covers at most one facility per day.
+- **Unit of coverage:** one calendar day, at one facility, by one provider. Every facility needs exactly one provider on each day it requires coverage. A facility can be marked as not needing coverage on particular dates. A provider covers at most one facility per day, except a facility and the one **covered with** it (below), which count as one.
 - **Identification:** each provider and each facility has an id, a name, and a short identifier for where space is short.
   - A provider has a **short name**: required, 2–12 characters, kept in the case it was typed (only trimmed). Short names are unique among providers, ignoring case.
   - A facility has a **code**: required, 2–5 characters, and always upper case: whatever is typed or sent to the API is trimmed and converted to upper case on entry and edit. Codes are unique among facilities, ignoring case.
@@ -22,6 +22,12 @@ Status: draft, 2026-12-04; no-balancing providers added 2026-12-05. Sources: [pr
   - can be placed **by hand** on any date (except a Forbidden one) at a facility they don't dislike (not 2, 1 or Cannot). The hand edit pins the slot, and the pin makes it a requirement for that NBTP.
 
   Slots covered by NBTPs, and NBTPs themselves, are not part of any balance calculation. See decision 13 and §5.
+- **Linked facilities ("covered with"):** a facility can be **covered with** another, its host (e.g. SEO covered with AH). On each day the linked facility needs coverage:
+  - a no-balancing provider may cover it on their own (through their usual rule: affirmative or pinned);
+  - otherwise the provider covering the host covers it too, and that counts as **one day** of work for them;
+  - a balanced provider never covers it without the host.
+
+  If the host needs no coverage that day, only a no-balancing provider can cover the linked facility; with none available, the month is infeasible and the explanation names the link. One level only: a host is not itself linked, and a host has at most one linked facility. See decision 15 and §8.
 - **Part-time providers:** each provider has an FTE percentage, which can change on set effective dates. Balancing targets scale with FTE.
 - **Balancing windows:**
   - Total days: a soft target within the month, and balanced (weighted much more heavily) over a rolling 3-month window.
@@ -73,7 +79,7 @@ oncall-scheduler/
    - A cost-free model puts each rule the administrator entered behind its own switch: coverage needed for a facility-day, a Must date, a Forbidden date, a Cannot facility, a day the provider is inactive, a no-balancing provider's rule that they cover only affirmative or pinned slots.
    - CP-SAT reports a set of rules that can't all hold, and deleting rules one at a time shrinks it to the minimum.
    - That conflict's rules are then set aside and the search repeats, up to 5 conflicts, so the administrator sees every independent problem at once.
-   - The structural rules (one provider per facility-day, one facility per provider-day) are always on and are shown as a standing note.
+   - The structural rules (one provider per facility-day, one facility per provider-day, a host and its linked facility counting as one) are always on and are shown as a standing note. Each linked facility's own rules are behind a switch.
 4. **Pinned assignments.** The administrator can pin cells of a draft and re-solve the rest. To the solver, a pin is just another hard constraint.
 5. **History is input.** A run for month M loads earlier months as fixed facts. It uses actual coverage where recorded and the published schedule otherwise. The rolling weekend window, the back-to-back weekend check and holiday balancing use this history, and so do weekends that span two months.
 6. **Ad hoc rules are a fixed set of rule types**, each stored with JSON parameters (`OnCall.Domain.AdHocRules`).
@@ -116,7 +122,7 @@ oncall-scheduler/
       - `preferences/dates`, `preferences/facilities`
       - `rules`: the five custom rule types as one flat DTO with a `type` field, checked with the same validation the solver uses
       - `settings`: scoring weights (and their defaults, read-only) and history start date
-      - `coverage`: coverage of record, actual coverage, and CSV history import (`date,facility,provider`; each facility by code or name and each provider by short name or name, all ignoring case (import never creates or changes them), and a value that is one entity's code or short name and another's name is refused as ambiguous; `dryRun` to check first; all-or-nothing; sets the history start date if it isn't set)
+      - `coverage`: coverage of record, actual coverage, and CSV history import (`date,facility,provider`; each facility by code or name and each provider by short name or name, all ignoring case (import never creates or changes them); a provider may cover one facility a day, or a host and its linked facility, and a value that is one entity's code or short name and another's name is refused as ambiguous; `dryRun` to check first; all-or-nothing; sets the history start date if it isn't set)
       - `schedules`: generate, re-solve from a draft (keeps its pins and backups), edit a slot / backup / pin (each edit returns the re-scored schedule with backup warnings), publish, copy, rename, delete a draft, audit trail
       - `solver-runs`: each run with its inputs saved as JSON
     - **Solving:** one solve at a time (a queue of one). The time limit is 1–120 seconds, default 30. Every run is recorded; a draft is saved when a schedule was found.
@@ -144,6 +150,16 @@ oncall-scheduler/
     - **Scoring:** the stage-2 objective still equals the Evaluator's score. NBTPs are exempt from the weekend rules: a handoff to or from an NBTP costs nothing, and NBTPs have no back-to-back-weekend cost. (Their slots are fixed before these are scored, so the costs would only add a constant.) An NBTP's own date and facility preference costs and credits are still scored, as constants in stage 2. "Takes every affirmative slot" is a stage-1 priority, not a scored rule, so a hand edit that moves an NBTP off an affirmative slot costs nothing. An NBTP on a slot that is neither affirmative nor pinned (for example after unpinning), or pinned at a disliked facility, is a hard-rule violation (`NoBalancingSlot`). A pin at a disliked facility makes the re-solve infeasible, and the explainer names the pin and the NBTP rule (`ConflictKind.NoBalancing`).
     - **The flag is not dated.** Balancing reads the current flag: history by a provider who is an NBTP now is left out, and history from a time they were an NBTP counts if they are balanced now.
 
+15. **Linked facilities** (`Facility.CoveredWithId`, column `facility.covered_with_id`, migration 0006):
+    - **Domain:** `ScheduleProblem.HostOf` / `LinkedOf` / `IsLinked`; `IsOneDayOfWork` (one facility, or a host and its linked facility); `CountsAsOwnDay` (a linked assignment alongside the host's doesn't count the day again); `CoveredWithProblem` checks a link (used by `Validate` and `ReferenceStore`).
+    - **Solver** (`DayOfWork`, shared with the explainer): at most one unlinked facility per provider-day; a linked facility only alone or with its host; a balanced provider at the linked facility only with the host; on a day both need coverage, the host's provider also covers the linked facility unless another NBTP does. It returns *day literals*, one true exactly when the provider works that day, and every day-based rule uses them: Must, avoided and missed preferred dates, balancing, back-to-back weekends, and custom rules. Facility preference costs and credits stay per assignment, so a double day scores both facilities.
+    - **Counting:** balancing leaves linked facilities out altogether (history, totals and counts), so a double day counts once, through the host. Weekend handoffs are not scored at a linked facility: its changes follow the host or the NBTP's placements. An avoided date costs once per day.
+    - **Facility preferences:** Cannot at the linked facility keeps a provider off the host on days the host's provider must cover both. An NBTP at the host must also be allowed at the linked facility (affirmative or pinned), unless another NBTP covers it.
+    - **Evaluator:** `ProviderDoubleBooked` uses `IsOneDayOfWork`; a balanced provider at the linked facility without the host is `CoveredWith`. The explainer puts each link behind its own switch (`ConflictKind.CoveredWith`).
+    - **Loading:** `ProblemLoader` also loads the host of a loaded linked facility, even in a month the host is closed throughout (its days then need no coverage).
+    - **Hand edits:** `ScheduleStore.SetProvider` on a host carries the linked slot along when it had the host's old provider (removing the host removes it too); a linked slot held by an NBTP stays. The schedule grid offers, in a linked facility's cell, the host's provider ("with NOR") and the NBTPs, and marks a followed cell "via NOR". Per-provider day counts count a double day once.
+    - **History import** accepts a provider at a host and its linked facility on the same day, and checks nothing else about links: history records what happened.
+
 ## 5. Solver model sketch
 
 Variables: `x[p,f,d] ∈ {0,1}`, true when provider p covers facility f on day d.
@@ -151,7 +167,7 @@ Variables: `x[p,f,d] ∈ {0,1}`, true when provider p covers facility f on day d
 Hard constraints:
 - ∀ f, d where f requires coverage on d: Σₚ x[p,f,d] = 1 (each facility covered by exactly one provider); no variables exist for days that don't require coverage
 - p is outside their active dates on d → no variables for p on d
-- ∀ p, d: Σ_f x[p,f,d] ≤ 1 (one facility per provider per day)
+- ∀ p, d: Σ_f x[p,f,d] ≤ 1 (one facility per provider per day), except that a linked facility L may be covered together with its host H; a balanced p has x[p,L,d] ≤ x[p,H,d]; and x[p,H,d] ≤ x[p,L,d] + Σ_{NBTP q≠p} x[q,L,d] on days both need coverage (decision 15)
 - date `Forbidden` → Σ_f x[p,f,d] = 0; date `Must` → Σ_f x[p,f,d] = 1
 - facility `Cannot` → x[p,f,·] = 0
 - pinned cells → x fixed
@@ -169,6 +185,7 @@ Soft terms (weighted and summed into one objective to minimize):
 
 Balancing (implemented in `OnCall.Domain.Scoring.Balancing`, shared by the Evaluator and the solver):
 - **Fair share is a constant.** Every facility-day needing coverage gets exactly one provider, so the total to share out in a window is fixed in advance: assignments in history within the window, plus the current month's facility-days needing coverage (on matching days only: all days, weekend days, or holidays).
+- **Linked facilities are left out** (decision 15): their facility-days and assignments, in history too, so a day covering a host and its linked facility counts once.
 - **No-balancing providers are left out:** they have no share, their history doesn't count, and the slots they cover this month are subtracted from the total. That subtraction depends on the schedule, so `Balancing.Targets` takes the month's assignments. In the solver the total is a constant again, because stage 1 has already fixed the NBTPs' slots.
 - **Share formula** (over balanced providers only): `share_p = total × w_p / Σw`, where `w_p` = Σ over matching days in the window of the provider's FTE % that day. This covers part-time providers, FTE changes, and providers who join or leave partway through. Shares are rounded to tenths of a day and stored as integers.
 - **Cost per rule** = weight × (Σ_p |10·count_p − share_p| + max_p of the same), in tenths of a day. The solver models each |…| and the max exactly, so its objective equals the Evaluator's score even for non-optimal solutions.
@@ -217,3 +234,18 @@ The modification request asked whether the change creates unaddressed logic conf
 - NBTPs are exempt: no cost for a handoff to or from an NBTP, and no back-to-back-weekend cost for an NBTP.
 
 Also settled in implementation, without a separate question (decision 14): the flag is not dated; an NBTP's own date and facility preference costs and credits are still scored (as constants).
+
+## 8. Linked facilities: questions resolved (2026-12-06)
+
+The "Multi-Coverage Modification" request: on days when a facility (ABC; in practice SEO) is not covered by a no-balancing provider, the provider covering another facility (DEF; in practice AH) also covers it. The 2026 history matches: SEO was covered by the AH provider on 180 days and by a no-balancing provider alone on 184. Questions raised, and the answers given:
+
+1. **Configured or hard-coded?** A facility setting, "covered with", one level only.
+2. **Who may cover the linked facility alone?** Any no-balancing provider; a balanced provider only together with the host.
+3. **May an NBTP cover the host?** Yes, and then the linked facility too, if both are allowed for them (or another NBTP covers the linked one).
+4. **Balancing weight of a double day:** one day.
+5. **Facility preferences:** Cannot at the linked facility is a hard rule; both facilities' preferences are scored.
+6. **Host closed, linked facility open, no NBTP available:** infeasible, and the explanation names the link.
+7. **Weekend handoffs at the linked facility:** not scored; only the host's are.
+8. **Hand edits:** the linked cell follows the host; it can be set to an NBTP, or back to the host's provider.
+9. **History import:** accepts the pair as it happened; nothing else is checked.
+10. **Display:** the linked cell shows the host's provider marked "via" the host's code.

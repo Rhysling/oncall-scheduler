@@ -32,8 +32,12 @@ public sealed class ProblemLoader(Db db)
             .ToList();
         var providerIds = providers.Select(p => p.Id).ToHashSet();
 
-        // Facilities active on some day of the month; inactive days and closures need no coverage.
-        var facilityRows = reference.Facilities().Where(f => days.Any(f.IsActiveOn)).ToList();
+        // Facilities active on some day of the month, plus the hosts of those covered with another (so the link
+        // holds even in a month the host is closed); inactive days and closures need no coverage.
+        var allFacilities = reference.Facilities();
+        var active = allFacilities.Where(f => days.Any(f.IsActiveOn)).ToList();
+        var hosts = active.Select(f => f.CoveredWithId).OfType<int>().ToHashSet();
+        var facilityRows = allFacilities.Where(f => active.Contains(f) || hosts.Contains(f.Id)).ToList();
         var facilityIds = facilityRows.Select(f => f.Id).ToHashSet();
         var noCoverage = facilityRows
             .SelectMany(f => days.Where(d => !f.IsActiveOn(d)).Select(d => (f.Id, d)))
@@ -48,7 +52,7 @@ public sealed class ProblemLoader(Db db)
             Year = year,
             Month = month,
             Providers = providers,
-            Facilities = facilityRows.Select(f => new Facility(f.Id, f.Name, f.Code)).ToList(),
+            Facilities = facilityRows.Select(f => new Facility(f.Id, f.Name, f.Code, f.CoveredWithId)).ToList(),
             DatePreferences = preferences.DatePreferences(first, last)
                 .Where(p => providerIds.Contains(p.ProviderId))
                 .ToDictionary(p => (p.ProviderId, p.Date), p => p.Value),

@@ -5,7 +5,9 @@ namespace OnCall.Data;
 /// <param name="NoBalancing">A no-balancing provider (NBTP): see <see cref="Provider.NoBalancing"/>.</param>
 public sealed record ProviderRow(int Id, string Name, string ShortName, string? Notes, bool NoBalancing = false);
 
-public sealed record FacilityRow(int Id, string Name, string Code, DateOnly? ActiveFrom, DateOnly? ActiveTo, string? Notes)
+/// <param name="CoveredWithId">The facility this one is covered with: see <see cref="Facility.CoveredWithId"/>.</param>
+public sealed record FacilityRow(int Id, string Name, string Code, DateOnly? ActiveFrom, DateOnly? ActiveTo, string? Notes,
+    int? CoveredWithId = null)
 {
     public bool IsActiveOn(DateOnly d) => (ActiveFrom is null || d >= ActiveFrom) && (ActiveTo is null || d <= ActiveTo);
 }
@@ -62,15 +64,23 @@ public sealed class ReferenceStore(Db db)
 
     // ---- Facilities ----
 
-    /// <summary>Adds a facility. The name is required; the code must satisfy <see cref="EntityCode"/>.</summary>
-    public int AddFacility(string name, string code, DateOnly? activeFrom = null, DateOnly? activeTo = null, string? notes = null)
+    /// <summary>
+    /// Adds a facility. The name is required; the code must satisfy <see cref="EntityCode"/>; a covered-with link
+    /// must satisfy <see cref="ScheduleProblem.CoveredWithProblem"/>.
+    /// </summary>
+    public int AddFacility(string name, string code, DateOnly? activeFrom = null, DateOnly? activeTo = null, string? notes = null,
+        int? coveredWithId = null)
     {
         (name, code) = (RequireName(name), EntityCode.Normalize(code));
         using var s = db.Open();
         s.Begin();
         RequireUnique(s, "facility", FacilityIdentifier, null, name, code);
-        var id = (int)s.Insert("INSERT INTO facility (name, code, active_from, active_to, notes) VALUES ($name, $code, $from, $to, $notes)",
-            ("$name", name), ("$code", code), ("$from", activeFrom), ("$to", activeTo), ("$notes", notes));
+        RequireCoveredWith(s, 0, coveredWithId);
+        var id = (int)s.Insert("""
+            INSERT INTO facility (name, code, active_from, active_to, notes, covered_with_id)
+            VALUES ($name, $code, $from, $to, $notes, $with)
+            """,
+            ("$name", name), ("$code", code), ("$from", activeFrom), ("$to", activeTo), ("$notes", notes), ("$with", coveredWithId));
         s.Commit();
         return id;
     }
@@ -81,11 +91,14 @@ public sealed class ReferenceStore(Db db)
         using var s = db.Open();
         s.Begin();
         RequireUnique(s, "facility", FacilityIdentifier, f.Id, name, code);
+        RequireCoveredWith(s, f.Id, f.CoveredWithId);
         RequireOne(s.Execute("""
-            UPDATE facility SET name = $name, code = $code, active_from = $from, active_to = $to, notes = $notes
+            UPDATE facility SET name = $name, code = $code, active_from = $from, active_to = $to, notes = $notes,
+                covered_with_id = $with
             WHERE id = $id
             """,
-            ("$id", f.Id), ("$name", name), ("$code", code), ("$from", f.ActiveFrom), ("$to", f.ActiveTo), ("$notes", f.Notes)),
+            ("$id", f.Id), ("$name", name), ("$code", code), ("$from", f.ActiveFrom), ("$to", f.ActiveTo), ("$notes", f.Notes),
+            ("$with", f.CoveredWithId)),
             "facility", f.Id);
         s.Commit();
     }
@@ -99,9 +112,18 @@ public sealed class ReferenceStore(Db db)
     public List<FacilityRow> Facilities()
     {
         using var s = db.Open();
-        return s.Query("SELECT id, name, code, active_from, active_to, notes FROM facility ORDER BY name",
+        return s.Query("SELECT id, name, code, active_from, active_to, notes, covered_with_id FROM facility ORDER BY name",
             r => new FacilityRow(r.Int("id"), r.Text("name"), r.Text("code"), r.DateOrNull("active_from"), r.DateOrNull("active_to"),
-                r.TextOrNull("notes")));
+                r.TextOrNull("notes"), r.IntOrNull("covered_with_id")));
+    }
+
+    /// <summary>Rejects a covered-with link that <see cref="ScheduleProblem.CoveredWithProblem"/> refuses.</summary>
+    private static void RequireCoveredWith(DbSession s, int facilityId, int? coveredWithId)
+    {
+        if (coveredWithId is null) return;
+        var all = s.Query("SELECT id, covered_with_id FROM facility", r => (r.Int("id"), r.IntOrNull("covered_with_id")));
+        if (ScheduleProblem.CoveredWithProblem(facilityId, coveredWithId, all) is { } problem)
+            throw new ArgumentException($"Covered with: {problem}");
     }
 
     private static string RequireName(string? name) =>

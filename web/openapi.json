@@ -2047,7 +2047,8 @@
           "ConsecutiveDays",
           "MonthlyLimit",
           "Pinned",
-          "NoBalancing"
+          "NoBalancing",
+          "CoveredWith"
         ]
       },
       "CostItem": {
@@ -2245,6 +2246,13 @@
               "null",
               "string"
             ]
+          },
+          "coveredWithId": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
           }
         }
       },
@@ -2318,6 +2326,13 @@
               "null",
               "string"
             ]
+          },
+          "coveredWithId": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
           }
         }
       },

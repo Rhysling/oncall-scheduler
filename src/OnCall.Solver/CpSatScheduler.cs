@@ -46,7 +46,7 @@ public static partial class CpSatScheduler
     private sealed record Built(
         CpModel Model,
         Dictionary<(int P, int F, DateOnly D), BoolVar> X,
-        ILookup<(int, DateOnly), BoolVar> ByProviderDay,
+        ILookup<(int P, DateOnly D), BoolVar> DayLits,
         LinearExprBuilder Objective);
 
     public static SolveResult Solve(ScheduleProblem problem, SolverOptions? options = null)
@@ -164,7 +164,6 @@ public static partial class CpSatScheduler
                 x[(p.Id, f.Id, d)] = model.NewBoolVar($"x_p{p.Id}_f{f.Id}_{d:yyyyMMdd}");
 
         var byFacilityDay = x.ToLookup(kv => (kv.Key.F, kv.Key.D), kv => (ILiteral)kv.Value);
-        var byProviderDay = x.ToLookup(kv => (kv.Key.P, kv.Key.D), kv => kv.Value);
 
         // Hard: each facility-day needing coverage has exactly one provider.
         foreach (var f in problem.Facilities)
@@ -172,16 +171,16 @@ public static partial class CpSatScheduler
             if (problem.RequiresCoverage(f.Id, d))
                 model.AddExactlyOne(byFacilityDay[(f.Id, d)]); // empty → infeasible, as it should be
 
-        // Hard: a provider covers at most one facility per day; exactly one on Must dates.
+        // Hard: a provider covers one facility per day, or a host and its linked facility together, and the
+        // linked-facility rules. dayLits[p, d]: at most one true, and one true exactly when p works on d, so every
+        // day-based rule below counts a day once.
+        var dayLits = DayOfWork.Add(problem, model, x);
+
+        // Hard: a provider works on Must dates.
         foreach (var p in problem.Providers)
         foreach (var d in days)
-        {
-            var lits = byProviderDay[(p.Id, d)].Cast<ILiteral>().ToList();
             if (problem.DatePreferenceOf(p.Id, d) == DatePreference.Must)
-                model.AddExactlyOne(lits);
-            else if (lits.Count > 1)
-                model.AddAtMostOne(lits);
-        }
+                model.AddExactlyOne(dayLits[(p.Id, d)]); // empty → infeasible, as it should be
 
         // Hard: pinned assignments stay. A pin that breaks another hard rule has no variable → infeasible
         // (the explainer then names the pin and the rule it collides with).
@@ -195,24 +194,28 @@ public static partial class CpSatScheduler
         if (!scored)
         {
             // Hard ad hoc rules only; soft terms go to an objective nobody reads.
-            AddAdHocRules(problem, model, byProviderDay, objective);
-            return new Built(model, x, byProviderDay, objective);
+            AddAdHocRules(problem, model, dayLits, objective);
+            return new Built(model, x, dayLits, objective);
         }
 
         // Objective: the same per-term costs the Evaluator uses (CostModel).
-        foreach (var ((p, f, d), v) in x)
+        foreach (var ((p, f, _), v) in x)
         {
-            var cost = CostModel.FacilityPreferenceCost(problem, p, f) + CostModel.AvoidedDateCost(problem, p, d);
+            var cost = CostModel.FacilityPreferenceCost(problem, p, f);
             if (cost != 0) objective.AddTerm(v, cost);
         }
         foreach (var p in problem.Providers)
         foreach (var d in days)
         {
-            // Missed preferred date costs c when the provider is not working that day: c · (1 − Σ_f x[p,f,d]).
+            // Avoided date: once per day worked. Missed preferred date costs c when the provider is not working that
+            // day: c · (1 − Σ dayLits[p,d]).
+            var avoided = CostModel.AvoidedDateCost(problem, p.Id, d);
+            if (avoided != 0)
+                foreach (var v in dayLits[(p.Id, d)]) objective.AddTerm(v, avoided);
             var c = CostModel.MissedPreferredDateCost(problem, p.Id, d);
             if (c == 0) continue;
             objective.Add(c);
-            foreach (var v in byProviderDay[(p.Id, d)]) objective.AddTerm(v, -c);
+            foreach (var v in dayLits[(p.Id, d)]) objective.AddTerm(v, -c);
         }
 
         // Balancing: dev_p = |Scale·(history_p + Σ matching x) − target_p| exactly (not just ≥), so the objective
@@ -228,7 +231,7 @@ public static partial class CpSatScheduler
             {
                 var count = LinearExpr.NewBuilder();
                 foreach (var d in matchingDays)
-                foreach (var v in byProviderDay[(t.ProviderId, d)])
+                foreach (var v in dayLits[(t.ProviderId, d)]) // a linked facility's day counts through its host
                     count.AddTerm(v, Balancing.Scale);
                 count.Add(Balancing.Scale * t.HistoryCount - t.TargetTenths);
 
@@ -244,9 +247,9 @@ public static partial class CpSatScheduler
             objective.AddTerm(worst, rule.Weight);
         }
 
-        AddWeekendRules(problem, model, x, byProviderDay, objective, placed);
-        AddAdHocRules(problem, model, byProviderDay, objective);
-        return new Built(model, x, byProviderDay, objective);
+        AddWeekendRules(problem, model, x, dayLits, objective, placed);
+        AddAdHocRules(problem, model, dayLits, objective);
+        return new Built(model, x, dayLits, objective);
     }
 
     /// <summary>
@@ -256,7 +259,7 @@ public static partial class CpSatScheduler
     /// back-to-back cost. Their slots this month are <paramref name="placed"/> (fixed by stage 1).
     /// </summary>
     private static void AddWeekendRules(ScheduleProblem problem, CpModel model,
-        Dictionary<(int P, int F, DateOnly D), BoolVar> x, ILookup<(int, DateOnly), BoolVar> byProviderDay,
+        Dictionary<(int P, int F, DateOnly D), BoolVar> x, ILookup<(int P, DateOnly D), BoolVar> dayLits,
         LinearExprBuilder objective, IReadOnlyList<Assignment> placed)
     {
         var placedSlots = placed.Select(a => (a.FacilityId, a.Date)).ToHashSet();
@@ -311,7 +314,7 @@ public static partial class CpSatScheduler
                     result = (true, null);
                 else
                 {
-                    var vars = WeekendRules.CurrentDays(problem, w).SelectMany(d => byProviderDay[(providerId, d)]).ToList();
+                    var vars = WeekendRules.CurrentDays(problem, w).SelectMany(d => dayLits[(providerId, d)]).ToList();
                     if (vars.Count == 0) result = (false, null);
                     else if (vars.Count == 1) result = (false, vars[0]);
                     else

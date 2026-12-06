@@ -31,6 +31,8 @@ public static class Rules
     public const string InvalidAssignment = "InvalidAssignment";
     /// <summary>A no-balancing provider on a slot without an affirmative preference, or with a negative one.</summary>
     public const string NoBalancingSlot = "NoBalancingSlot";
+    /// <summary>A balanced provider at a linked facility without also covering the facility it is covered with.</summary>
+    public const string CoveredWith = "CoveredWith";
 }
 
 /// <summary>One soft-rule cost, explained.</summary>
@@ -96,8 +98,8 @@ public static class Evaluator
         {
             var assigned = byProviderDay[(p.Id, d)].ToList();
             var pref = problem.DatePreferenceOf(p.Id, d);
-            if (assigned.Count > 1)
-                violations.Add(new(Rules.ProviderDoubleBooked, $"{P(p.Id)} is assigned to {assigned.Count} facilities on {d:yyyy-MM-dd}."));
+            if (!problem.IsOneDayOfWork(assigned.Select(a => a.FacilityId).ToList()))
+                violations.Add(new(Rules.ProviderDoubleBooked, $"{P(p.Id)} is assigned to {assigned.Count} facilities on {d:yyyy-MM-dd}: {string.Join(", ", assigned.Select(a => F(a.FacilityId)))}."));
             if (assigned.Count > 0 && !problem.IsActive(p.Id, d))
                 violations.Add(new(Rules.ProviderInactive, $"{P(p.Id)} is assigned on {d:yyyy-MM-dd} but is not active then (outside their FTE periods)."));
             if (assigned.Count > 0 && pref == DatePreference.Forbidden)
@@ -116,6 +118,10 @@ public static class Evaluator
         // Per-assignment soft costs and the Cannot rule.
         foreach (var a in valid)
         {
+            var facilitiesThatDay = byProviderDay[(a.ProviderId, a.Date)].Select(x => x.FacilityId).ToList();
+            if (problem.HostOf(a.FacilityId) is { } host && !problem.IsNoBalancing(a.ProviderId) && !facilitiesThatDay.Contains(host))
+                violations.Add(new(Rules.CoveredWith, $"{P(a.ProviderId)} covers {F(a.FacilityId)} on {a.Date:yyyy-MM-dd} without {F(host)}; {F(a.FacilityId)} is covered with {F(host)}, so only a no-balancing provider may cover it alone."));
+
             if (problem.FacilityPreferenceOf(a.ProviderId, a.FacilityId) == FacilityPreference.Cannot)
                 violations.Add(new(Rules.CannotFacility, $"{P(a.ProviderId)} is assigned to {F(a.FacilityId)} on {a.Date:yyyy-MM-dd}, which they cannot cover."));
             else if (problem.IsNoBalancing(a.ProviderId) && problem.DatePreferenceOf(a.ProviderId, a.Date) != DatePreference.Forbidden
@@ -129,7 +135,8 @@ public static class Evaluator
                 costs.Add(new(Rules.FacilityPreference, a.ProviderId, a.Date, a.FacilityId, facilityCost,
                     $"{P(a.ProviderId)} at {F(a.FacilityId)} on {a.Date:yyyy-MM-dd} (facility preference {problem.FacilityPreferenceOf(a.ProviderId, a.FacilityId)}; default {FacilityPreference.Default})."));
 
-            var avoidedCost = CostModel.AvoidedDateCost(problem, a.ProviderId, a.Date);
+            // Once per day: a linked facility covered with its host doesn't count the day again.
+            var avoidedCost = problem.CountsAsOwnDay(a.FacilityId, facilitiesThatDay) ? CostModel.AvoidedDateCost(problem, a.ProviderId, a.Date) : 0;
             if (avoidedCost > 0)
                 costs.Add(new(Rules.AvoidedDate, a.ProviderId, a.Date, a.FacilityId, avoidedCost,
                     $"{P(a.ProviderId)} is assigned on {a.Date:yyyy-MM-dd}, which they asked to avoid (preference {problem.DatePreferenceOf(a.ProviderId, a.Date)}{Why(a.ProviderId, a.Date)})."));

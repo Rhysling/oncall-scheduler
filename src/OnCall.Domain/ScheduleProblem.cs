@@ -186,6 +186,53 @@ public sealed class ScheduleProblem
         return _noBalancing.Contains(providerId);
     }
 
+    // ---- Linked facilities ("covered with") ----
+    //
+    // A linked facility L is covered with its host H (Facility.CoveredWithId). On each day L needs coverage it is
+    // covered either by a no-balancing provider on their own, or else by the provider covering H, who then covers
+    // both. A balanced provider never covers L without H. A provider's facilities on one day are one facility, or a
+    // host and its linked facility together (IsOneDayOfWork); such a day counts once wherever days are counted, and
+    // the linked facility is left out of balancing and weekend handoffs (it follows its host, or the no-balancing
+    // provider's placements).
+
+    private Dictionary<int, int>? _hostOf;
+    private Dictionary<int, int>? _linkedOf;
+
+    /// <summary>The host of a linked facility (the facility it is covered with), or null.</summary>
+    public int? HostOf(int facilityId)
+    {
+        _hostOf ??= Facilities.Where(f => f.CoveredWithId is not null).ToDictionary(f => f.Id, f => f.CoveredWithId!.Value);
+        return _hostOf.TryGetValue(facilityId, out var h) ? h : null;
+    }
+
+    /// <summary>The facility covered with this host, or null (a host has at most one).</summary>
+    public int? LinkedOf(int hostId)
+    {
+        _linkedOf ??= Facilities.Where(f => f.CoveredWithId is not null)
+            .GroupBy(f => f.CoveredWithId!.Value).ToDictionary(g => g.Key, g => g.First().Id);
+        return _linkedOf.TryGetValue(hostId, out var l) ? l : null;
+    }
+
+    public bool IsLinked(int facilityId) => HostOf(facilityId) is not null;
+
+    /// <summary>
+    /// The one-facility-a-day rule: a provider covers one facility, or a host and its linked facility together.
+    /// </summary>
+    public bool IsOneDayOfWork(IReadOnlyCollection<int> facilityIds) => facilityIds.Count switch
+    {
+        <= 1 => true,
+        2 => facilityIds.Any(f => HostOf(f) is { } h && facilityIds.Contains(h)),
+        _ => false,
+    };
+
+    /// <summary>
+    /// Whether an assignment counts toward the provider's day: false for a linked facility covered together with
+    /// its host by the same provider (the host assignment carries the day). <paramref name="facilitiesThatDay"/>
+    /// are all of the provider's facilities on the assignment's date.
+    /// </summary>
+    public bool CountsAsOwnDay(int facilityId, IReadOnlyCollection<int> facilitiesThatDay) =>
+        HostOf(facilityId) is not { } h || !facilitiesThatDay.Contains(h);
+
     /// <summary>Providers that balancing rules apply to: everyone except no-balancing providers.</summary>
     public IEnumerable<Provider> BalancedProviders => Providers.Where(p => !p.NoBalancing);
 
@@ -230,6 +277,10 @@ public sealed class ScheduleProblem
             Providers.Select(p => (p.Id, p.Name, p.ShortName)), errors);
         CheckIdentifiers("Facility", "code", EntityCode.Problem, EntityCode.Comparer,
             Facilities.Select(f => (f.Id, f.Name, f.Code)), errors);
+
+        foreach (var f in Facilities)
+            if (CoveredWithProblem(f.Id, f.CoveredWithId, Facilities.Select(x => (x.Id, x.CoveredWithId))) is { } problem)
+                errors.Add($"Facility {f.Name}: {problem}");
 
         foreach (var ((p, d), v) in DatePreferences)
         {
@@ -279,6 +330,27 @@ public sealed class ScheduleProblem
 
         ValidateAdHocRules(errors, providerIds);
         return errors;
+    }
+
+    /// <summary>
+    /// Why facility <paramref name="facilityId"/> can't be covered with <paramref name="hostId"/>, or null when it can
+    /// (or when <paramref name="hostId"/> is null). <paramref name="all"/> is every facility with its current link;
+    /// the facility's own entry there is ignored. One level only: a host is not linked itself, a linked facility is
+    /// nobody's host, and a host has one linked facility.
+    /// </summary>
+    public static string? CoveredWithProblem(int facilityId, int? hostId, IEnumerable<(int Id, int? CoveredWithId)> all)
+    {
+        if (hostId is not { } host) return null;
+        var others = all.Where(f => f.Id != facilityId).ToList();
+        if (host == facilityId) return "a facility can't be covered with itself.";
+        if (others.All(f => f.Id != host)) return $"it is covered with unknown facility {host}.";
+        if (others.Any(f => f.Id == host && f.CoveredWithId is not null))
+            return "it is covered with a facility that is itself covered with another; only one level is allowed.";
+        if (others.Any(f => f.CoveredWithId == facilityId))
+            return "another facility is covered with it, so it can't be covered with one itself.";
+        if (others.Any(f => f.CoveredWithId == host))
+            return "another facility is already covered with the same one; each facility can have only one.";
+        return null;
     }
 
     /// <summary>Checks the identifier each entity is known by (provider short name, facility code): valid and unique.</summary>

@@ -185,6 +185,20 @@ public class HistoryImportTests
         Assert.Contains(result.Errors, e => e.Message.Contains("different provider"));
         Assert.Contains(result.Errors, e => e.Message.Contains("covers 2 facilities"));
     }
+
+    [Fact]
+    public async Task A_provider_may_cover_a_facility_and_the_one_covered_with_it_on_one_day()
+    {
+        using var factory = new ApiFactory();
+        var client = await Seeded(factory);
+        var north = (await (await client.GetAsync("/api/facilities")).Read<List<FacilityRow>>()).Single().Id;
+        await client.Post("/api/facilities", new FacilityInput("Linked", "LNK", null, null, null, CoveredWithId: north));
+        await client.Post("/api/facilities", new FacilityInput("South", "SOU", null, null, null));
+        var csv = "date,facility,provider\n2026-01-01,North,Bravo\n2026-01-01,LNK,Bravo\n2026-01-02,LNK,Bravo\n2026-01-02,South,Bravo\n";
+        var result = await (await Import(client, csv, dryRun: true)).Read<ImportResult>();
+        var error = Assert.Single(result.Errors); // only the unlinked pair on Jan 2
+        Assert.Contains("2026-01-02", error.Message);
+    }
 }
 
 public class SettingsApiTests

@@ -7,8 +7,22 @@
 
 	let { data }: PageProps = $props();
 
-	type Draft = { name: string; code: string; activeFrom: string; activeTo: string; notes: string };
-	const blank = (): Draft => ({ name: '', code: '', activeFrom: '', activeTo: '', notes: '' });
+	type Draft = {
+		name: string;
+		code: string;
+		activeFrom: string;
+		activeTo: string;
+		notes: string;
+		coveredWithId: number | null;
+	};
+	const blank = (): Draft => ({
+		name: '',
+		code: '',
+		activeFrom: '',
+		activeTo: '',
+		notes: '',
+		coveredWithId: null
+	});
 
 	let error = $state('');
 	let busy = $state(false);
@@ -23,8 +37,19 @@
 		code: d.code.trim(),
 		activeFrom: d.activeFrom || null,
 		activeTo: d.activeTo || null,
-		notes: d.notes.trim() || null
+		notes: d.notes.trim() || null,
+		coveredWithId: d.coveredWithId
 	});
+
+	/** Facilities this one may be covered with: not itself, not linked to another, and not already a host. */
+	function hostChoices(selfId: number | null): Facility[] {
+		return data.facilities.filter(
+			(f) =>
+				f.id !== selfId &&
+				f.coveredWithId == null &&
+				!data.facilities.some((o) => o.id !== selfId && o.coveredWithId === f.id)
+		);
+	}
 
 	function activeText(f: Facility): string {
 		if (f.activeFrom && f.activeTo) return `${shortDate(f.activeFrom)} – ${shortDate(f.activeTo)}`;
@@ -63,7 +88,8 @@
 			code: f.code,
 			activeFrom: f.activeFrom ?? '',
 			activeTo: f.activeTo ?? '',
-			notes: f.notes ?? ''
+			notes: f.notes ?? '',
+			coveredWithId: f.coveredWithId ?? null
 		};
 	}
 
@@ -126,19 +152,23 @@
 </svelte:head>
 
 <h1>Facilities</h1>
-<p class="muted">Each facility needs one on-call provider every day it is open.</p>
+<p class="muted">
+	Each facility needs one on-call provider every day it is open. A facility <em>covered with</em> another
+	is covered by a no-balancing provider on their own, or otherwise by the provider covering the other
+	facility, who then covers both that day.
+</p>
 
 {#if error}<p class="error" role="alert">{error}</p>{/if}
 
 <table>
 	<thead>
-		<tr><th>Name</th><th>Code</th><th>Open</th><th>Notes</th><th></th></tr>
+		<tr><th>Name</th><th>Code</th><th>Open</th><th>Covered with</th><th>Notes</th><th></th></tr>
 	</thead>
 	<tbody>
 		{#each data.facilities as f (f.id)}
 			{#if editing?.id === f.id}
 				<tr class="editing">
-					<td colspan="5">
+					<td colspan="6">
 						<form class="row form" onsubmit={save}>
 							<label class="field">Name <input bind:value={editing.name} required /></label>
 							<label class="field">
@@ -149,6 +179,15 @@
 							</label>
 							<label class="field">
 								Closes <input type="date" bind:value={editing.activeTo} />
+							</label>
+							<label class="field">
+								Covered with
+								<select bind:value={editing.coveredWithId}>
+									<option value={null}>—</option>
+									{#each hostChoices(editing.id) as h (h.id)}<option value={h.id}>
+											{h.name}
+										</option>{/each}
+								</select>
 							</label>
 							<label class="field grow">Notes <input bind:value={editing.notes} /></label>
 							<button class="primary" type="submit" disabled={busy}>Save</button>
@@ -161,6 +200,7 @@
 					<td>{f.name}</td>
 					<td><span class="code">{f.code}</span></td>
 					<td>{activeText(f)}</td>
+					<td>{f.coveredWithId == null ? '' : (facilityName.get(f.coveredWithId) ?? '')}</td>
 					<td class="small">{f.notes ?? ''}</td>
 					<td class="row">
 						<button onclick={() => edit(f)} disabled={busy || editing !== null}>Edit</button>
@@ -169,7 +209,7 @@
 				</tr>
 			{/if}
 		{:else}
-			<tr><td colspan="5" class="muted">No facilities yet.</td></tr>
+			<tr><td colspan="6" class="muted">No facilities yet.</td></tr>
 		{/each}
 	</tbody>
 </table>
@@ -182,6 +222,13 @@
 	</label>
 	<label class="field">Opens (optional) <input type="date" bind:value={adding.activeFrom} /></label>
 	<label class="field">Closes (optional) <input type="date" bind:value={adding.activeTo} /></label>
+	<label class="field">
+		Covered with (optional)
+		<select bind:value={adding.coveredWithId}>
+			<option value={null}>—</option>
+			{#each hostChoices(null) as h (h.id)}<option value={h.id}>{h.name}</option>{/each}
+		</select>
+	</label>
 	<label class="field grow">Notes <input bind:value={adding.notes} /></label>
 	<button class="primary" type="submit" disabled={busy}>Add</button>
 </form>

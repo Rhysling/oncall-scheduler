@@ -690,7 +690,7 @@ export interface components {
             description: string;
         };
         /** @enum {unknown} */
-        ConflictKind: "CoverageNeeded" | "Must" | "Forbidden" | "CannotFacility" | "Inactive" | "KeepApart" | "Requires" | "ConsecutiveDays" | "MonthlyLimit" | "Pinned" | "NoBalancing";
+        ConflictKind: "CoverageNeeded" | "Must" | "Forbidden" | "CannotFacility" | "Inactive" | "KeepApart" | "Requires" | "ConsecutiveDays" | "MonthlyLimit" | "Pinned" | "NoBalancing" | "CoveredWith";
         CostItem: {
             rule: string;
             /** Format: int32 */
@@ -744,6 +744,8 @@ export interface components {
             /** Format: date */
             activeTo: null | string;
             notes: null | string;
+            /** Format: int32 */
+            coveredWithId?: null | number;
         };
         FacilityPreferenceRow: {
             /** Format: int32 */
@@ -765,6 +767,8 @@ export interface components {
             /** Format: date */
             activeTo: null | string;
             notes: null | string;
+            /** Format: int32 */
+            coveredWithId?: null | number;
         };
         FtePeriodDto: {
             /** Format: date */
