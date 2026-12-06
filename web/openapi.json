@@ -2359,7 +2359,8 @@
           "to",
           "errors",
           "historyStartSetTo",
-          "months"
+          "months",
+          "warnings"
         ],
         "type": "object",
         "properties": {
@@ -2405,6 +2406,12 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ImportMonthDto"
+            }
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CsvError"
             }
           }
         }

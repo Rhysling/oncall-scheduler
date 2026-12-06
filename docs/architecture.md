@@ -173,10 +173,9 @@ oncall-scheduler/
       - every provider and facility exists;
       - dates are in the current month or earlier;
       - a facility-day has one provider within the file, and the same provider as any history already recorded for it (a row already recorded is skipped);
-      - a month with a Published schedule takes no import (move it to history first);
-      - with recorded history and the file together, a provider covers one facility a day, or a host and its linked facility.
+      - a month with a Published schedule takes no import (move it to history first).
 
-      Nothing else is checked: no rules, no preferences. Each month becomes a History schedule ("Imported history"), or adds to the one it has, with one `import` audit entry per schedule ("Imported N rows"). The result lists, per month, the rows added and the facility-days still missing a provider (a warning, not an error). The first import sets the history start date if it isn't set.
+      One **warning**, which doesn't stop the import: with recorded history and the file together, a provider at more than one facility on a day, other than a host and its linked facility. Unusual, but it happened (2026 has 8 such days), so it is imported as it was. Nothing else is checked: no rules, no preferences. Each month becomes a History schedule ("Imported history"), or adds to the one it has, with one `import` audit entry per schedule ("Imported N rows"). The result lists, per month, the rows added and the facility-days still missing a provider (a warning, not an error). The first import sets the history start date if it isn't set.
 
 ## 5. Solver model sketch
 
@@ -276,7 +275,7 @@ The "Calendar History Modification" request: a third schedule state, History, fo
 2. **One schedule of record per month** (Published or History). No publishing and no new drafts for a month in history; drafts already there are left to be deleted by hand.
 3. **Import into a month that has a History schedule:** adds to it. A row already there is skipped; a different provider for a recorded facility-day fails the import.
 4. **Import into a month that has a Published schedule:** fails.
-5. **One provider at two facilities on a day** (not a host and its linked facility): still refused on import, as a sanity check, including against history already recorded.
+5. **One provider at two facilities on a day** (not a host and its linked facility): first kept as an error; changed to a **warning** after the 2026 file turned out to have 8 such days that really happened. They are imported as they were. Balancing counts history by facility-day, so such a day counts as two.
 6. **Missing dates:** a facility-day that needed coverage and has no provider. Flagged in the import result (not an error) and on the History schedule itself.
 7. **Deleting or reverting a History schedule:** never.
 8. **Edits to History:** a linked facility still follows its host; backups kept; no pins; the import is one audit entry per schedule.

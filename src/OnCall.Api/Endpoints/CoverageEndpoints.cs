@@ -4,13 +4,14 @@ using OnCall.Data;
 namespace OnCall.Api.Endpoints;
 
 /// <summary>
-/// A history import: every row checked (<see cref="Errors"/>, by line), and what it does to each month: its history
+/// A history import: every row checked (<see cref="Errors"/>, by line; <see cref="Warnings"/> are imported as they
+/// are: a provider at two facilities on a day that aren't linked), and what it does to each month: its history
 /// schedule (null if the import creates it), rows added (a row already recorded is skipped), and the facility-days
 /// still missing a provider once the rows are in. A dry run reports the same without importing; so does an import
 /// with errors, which imports nothing.
 /// </summary>
 public sealed record ImportResult(bool DryRun, int Rows, int Imported, DateOnly? From, DateOnly? To, IReadOnlyList<CsvError> Errors,
-    DateOnly? HistoryStartSetTo, IReadOnlyList<ImportMonthDto> Months);
+    DateOnly? HistoryStartSetTo, IReadOnlyList<ImportMonthDto> Months, IReadOnlyList<CsvError> Warnings);
 
 public sealed record ImportMonthDto(int Year, int Month, int? ScheduleId, int Added, IReadOnlyList<FacilityDay> MissingDays);
 
@@ -49,8 +50,9 @@ public static class CoverageEndpoints
                 .ToDictionary(x => x.Month, x => x.Schedule);
             var history = ofRecord.Values.Where(d => d?.Schedule.Status == ScheduleStatus.History).SelectMany(d => d!.Assignments).ToList();
             var published = ofRecord.Where(x => x.Value?.Schedule.Status == ScheduleStatus.Published).Select(x => x.Key).ToHashSet();
-            errors.AddRange(HistoryCsv.Check(rows, history, published, hostOf,
-                providerRows.ToDictionary(p => p.Id, p => p.Name), facilityRows.ToDictionary(f => f.Id, f => f.Code)));
+            var (recordErrors, warnings) = HistoryCsv.Check(rows, history, published, hostOf,
+                providerRows.ToDictionary(p => p.Id, p => p.Name), facilityRows.ToDictionary(f => f.Id, f => f.Code));
+            errors.AddRange(recordErrors);
             errors = errors.OrderBy(e => e.Line).ToList();
 
             DateOnly? from = rows.Count > 0 ? rows.Min(r => r.Assignment.Date) : null;
@@ -69,7 +71,7 @@ public static class CoverageEndpoints
                 .ToList();
 
             if (errors.Count > 0 || dryRun == true)
-                return TypedResults.Ok(new ImportResult(dryRun == true, rows.Count, 0, from, to, errors, null, months));
+                return TypedResults.Ok(new ImportResult(dryRun == true, rows.Count, 0, from, to, errors, null, months, warnings));
 
             var imported = schedules.ImportHistory(rows.Select(r => r.Assignment), user.Identity?.Name ?? "admin");
             months = months.Select(m => m with { ScheduleId = imported.Single(i => (i.Year, i.Month) == (m.Year, m.Month)).ScheduleId }).ToList();
@@ -80,7 +82,7 @@ public static class CoverageEndpoints
                 historyStart = new DateOnly(first.Year, first.Month, 1);
                 settings.SetHistoryStartsOn(historyStart);
             }
-            return TypedResults.Ok(new ImportResult(false, rows.Count, imported.Sum(i => i.Added), from, to, [], historyStart, months));
+            return TypedResults.Ok(new ImportResult(false, rows.Count, imported.Sum(i => i.Added), from, to, [], historyStart, months, warnings));
         })
         .Accepts<string>("text/csv")
         .WithName("ImportHistory");

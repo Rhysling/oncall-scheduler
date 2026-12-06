@@ -13,9 +13,9 @@ public sealed record HistoryRow(int Line, Assignment Assignment);
 /// Parses history CSV: a header row naming the columns date, facility and provider (any order, any case), then
 /// one row per covered facility-day. Facilities are matched by code or name, providers by short name or name, ignoring
 /// case. Dates are yyyy-MM-dd or M/d/yyyy, in the current month or earlier. Quoted fields ("Smith, Jane") are
-/// supported. Then <see cref="Check"/> compares the rows with the history already recorded. A provider covers one
-/// facility a day, or a facility and the one covered with it (linked facility → host). History records what
-/// happened, so nothing else is checked: no rules, no preferences.
+/// supported. Then <see cref="Check"/> compares the rows with the history already recorded. A provider at more than
+/// one facility on a day (other than a facility and the one covered with it) is a warning, not an error: history
+/// records what happened, so nothing else is checked: no rules, no preferences.
 /// </summary>
 public static class HistoryCsv
 {
@@ -75,13 +75,14 @@ public static class HistoryCsv
 
     /// <summary>
     /// Checks parsed rows against the record: a month with a published schedule can't take history; a facility-day
-    /// already in history must have the same provider (a matching row is skipped on import); and with history and
-    /// the file together, a provider covers one facility a day, or a facility and the one covered with it.
+    /// already in history must have the same provider (a matching row is skipped on import). Warnings: with history
+    /// and the file together, a provider at more than one facility on a day, other than a facility and the one covered
+    /// with it. That is unusual but can happen, so it is imported as it was.
     /// </summary>
     /// <param name="history">The history already recorded in the months the rows are for.</param>
     /// <param name="publishedMonths">Months whose schedule of record is published.</param>
     /// <param name="hostOf">Linked facility → the facility it is covered with.</param>
-    public static List<CsvError> Check(
+    public static (List<CsvError> Errors, List<CsvError> Warnings) Check(
         IReadOnlyList<HistoryRow> rows, IReadOnlyList<Assignment> history, IReadOnlySet<(int Year, int Month)> publishedMonths,
         IReadOnlyDictionary<int, int> hostOf, IReadOnlyDictionary<int, string> providerName, IReadOnlyDictionary<int, string> facilityCode)
     {
@@ -102,7 +103,8 @@ public static class HistoryCsv
                     $"{facilityCode[a.FacilityId]} on {a.Date:yyyy-MM-dd} is already recorded in history with {providerName[existing]}."));
         }
 
-        // A provider can't cover two facilities on the same day, unless one is covered with the other.
+        // A provider at two facilities on the same day, unless one is covered with the other: a warning.
+        var warnings = new List<CsvError>();
         bool Together(IReadOnlyList<int> fs) => fs.Count == 2 && fs.Any(f => hostOf.TryGetValue(f, out var h) && fs.Contains(h));
         var lineOf = newRows.ToDictionary(r => (r.Assignment.FacilityId, r.Assignment.Date), r => r.Line);
         var all = history.Concat(newRows.Select(r => r.Assignment));
@@ -113,11 +115,11 @@ public static class HistoryCsv
             var lines = facilities.Where(f => lineOf.ContainsKey((f, day.Key.Date))).Select(f => lineOf[(f, day.Key.Date)]).ToList();
             if (lines.Count == 0) continue; // already so in history: not this file's doing
             var inHistory = facilities.Count - lines.Count;
-            errors.Add(new CsvError(lines.Min(),
-                $"{providerName[day.Key.ProviderId]} covers {facilities.Count} facilities on {day.Key.Date:yyyy-MM-dd}" +
-                (inHistory > 0 ? $" ({inHistory} already in history)." : ".")));
+            warnings.Add(new CsvError(lines.Min(),
+                $"{providerName[day.Key.ProviderId]} covers {facilities.Count} facilities on {day.Key.Date:yyyy-MM-dd} " +
+                $"({string.Join(", ", facilities.Select(f => facilityCode[f]))}" + (inHistory > 0 ? $"; {inHistory} already in history)." : ").")));
         }
-        return errors;
+        return (errors, warnings.OrderBy(w => w.Line).ToList());
     }
 
     /// <summary>

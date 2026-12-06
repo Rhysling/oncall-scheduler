@@ -76,6 +76,23 @@
 
 <!-- What an import does (or would do) to each month: rows added, and facility-days still without a provider. -->
 {#snippet monthSummary(r: Schemas['ImportResult'])}
+	{#if r.warnings.length > 0}
+		<div class="notice small">
+			<p>
+				<strong>{r.warnings.length} warning{r.warnings.length === 1 ? '' : 's'}:</strong> a provider at
+				two facilities on the same day that aren't covered together. Unusual, so check these are right;
+				they are imported as they are.
+			</p>
+			<ul>
+				{#each r.warnings.slice(0, SHOWN_ERRORS) as w, i (i)}
+					<li>Line {w.line}: {w.message}</li>
+				{/each}
+			</ul>
+			{#if r.warnings.length > SHOWN_ERRORS}
+				<p>…and {r.warnings.length - SHOWN_ERRORS} more.</p>
+			{/if}
+		</div>
+	{/if}
 	<table class="small">
 		<thead>
 			<tr>
@@ -181,7 +198,8 @@
 		</button>
 		<span class="small muted">
 			Import is all or nothing. A row already in history is skipped; a different provider for a
-			facility and day already in history is an error.
+			facility and day already in history is an error. A provider at two facilities on one day is a
+			warning.
 		</span>
 	</div>
 
@@ -362,7 +380,9 @@
 	}
 
 	.error p,
-	.error ul {
+	.error ul,
+	.notice p,
+	.notice ul {
 		margin: 0.25rem 0;
 	}
 

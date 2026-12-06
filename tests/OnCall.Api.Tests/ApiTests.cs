@@ -174,7 +174,7 @@ public class HistoryImportTests
     }
 
     [Fact]
-    public async Task Conflicting_rows_are_rejected()
+    public async Task Conflicting_rows_are_rejected_and_two_facilities_a_day_is_a_warning()
     {
         using var factory = new ApiFactory();
         var client = await Seeded(factory);
@@ -182,8 +182,12 @@ public class HistoryImportTests
         var csv = "date,facility,provider\n2026-01-01,North,Bravo\n2026-01-01,North,\"Smith, Jane\"\n2026-01-02,North,Bravo\n2026-01-02,South,Bravo\n";
         var result = await (await Import(client, csv)).Read<ImportResult>();
         Assert.Equal(0, result.Imported);
-        Assert.Contains(result.Errors, e => e.Message.Contains("different provider"));
-        Assert.Contains(result.Errors, e => e.Message.Contains("covers 2 facilities"));
+        Assert.Contains("different provider", Assert.Single(result.Errors).Message);
+        Assert.Contains("covers 2 facilities on 2026-01-02 (NOR, SOU)", Assert.Single(result.Warnings).Message);
+
+        // Without the conflict, it imports, the warning with it.
+        var ok = await (await Import(client, "date,facility,provider\n2026-01-02,North,Bravo\n2026-01-02,South,Bravo\n")).Read<ImportResult>();
+        Assert.Equal((2, 0, 1), (ok.Imported, ok.Errors.Count, ok.Warnings.Count));
     }
 
     [Fact]
@@ -196,8 +200,9 @@ public class HistoryImportTests
         await client.Post("/api/facilities", new FacilityInput("South", "SOU", null, null, null));
         var csv = "date,facility,provider\n2026-01-01,North,Bravo\n2026-01-01,LNK,Bravo\n2026-01-02,LNK,Bravo\n2026-01-02,South,Bravo\n";
         var result = await (await Import(client, csv, dryRun: true)).Read<ImportResult>();
-        var error = Assert.Single(result.Errors); // only the unlinked pair on Jan 2
-        Assert.Contains("2026-01-02", error.Message);
+        Assert.Empty(result.Errors);
+        var warning = Assert.Single(result.Warnings); // only the unlinked pair on Jan 2
+        Assert.Contains("2026-01-02", warning.Message);
     }
 
     [Fact]
@@ -249,9 +254,10 @@ public class HistoryImportTests
         var conflicts = await (await Import(client,
             "date,facility,provider\n2026-01-01,North,JS\n2026-01-02,South,Bravo\n2026-01-03,North,JS\n")).Read<ImportResult>();
         Assert.Equal(0, conflicts.Imported);
-        Assert.Equal([2, 3], conflicts.Errors.Select(e => e.Line).ToArray());
+        Assert.Equal([2], conflicts.Errors.Select(e => e.Line).ToArray());
         Assert.Contains("already recorded in history with Bravo", conflicts.Errors[0].Message);
-        Assert.Contains("covers 2 facilities on 2026-01-02 (1 already in history)", conflicts.Errors[1].Message);
+        Assert.Contains("covers 2 facilities on 2026-01-02 (NOR, SOU; 1 already in history)", Assert.Single(conflicts.Warnings).Message);
+        Assert.Equal(3, conflicts.Warnings[0].Line);
         Assert.Equal(2, (await (await client.GetAsync("/api/coverage?from=2026-01-01&to=2026-01-31")).Read<List<Assignment>>()).Count);
     }
 

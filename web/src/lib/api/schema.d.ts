@@ -795,6 +795,7 @@ export interface components {
             /** Format: date */
             historyStartSetTo: null | string;
             months: components["schemas"]["ImportMonthDto"][];
+            warnings: components["schemas"]["CsvError"][];
         };
         LoginRequest: {
             username: string;
