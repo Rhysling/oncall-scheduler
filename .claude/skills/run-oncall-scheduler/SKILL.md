@@ -106,6 +106,24 @@ grid): full provider name, not the short name.
 Unquoted, the first word is the target and the rest is the value. (`click`, `wait`, `text` and `value`
 take the whole rest of the line, so they need no quotes.)
 
+### Against the real dev database
+
+To look at the user's own dev data instead of a throwaway database, start the API in step 2 **without**
+`Database__Path` (it then uses `src/OnCall.Api/data/oncall.db`) and **don't run `seed`**. That database
+has real user accounts. Sign in there as Claude's own Admin account, not `admin` / `admin`. Its credentials
+are in `.env.claude` at the repo root (untracked; keys `ONCALL_DEV_USER`, `ONCALL_DEV_PASSWORD`;
+dev only, not in production). Load them into the driver's env without printing them:
+
+```bash
+RUN=$(cygpath -m "$TEMP")/oncall-run && set -a && . ./.env.claude && set +a && ONCALL_USER="$ONCALL_DEV_USER" ONCALL_PASSWORD="$ONCALL_DEV_PASSWORD" node .claude/skills/run-oncall-scheduler/driver.mjs "$RUN/shots" <<'EOF'
+login
+nav /schedules
+shot schedules
+EOF
+```
+
+Edits made here change the user's real dev data. Ask before changing anything there.
+
 5. Stop (PowerShell):
 
 ```powershell
