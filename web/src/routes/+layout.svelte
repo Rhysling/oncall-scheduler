@@ -15,7 +15,8 @@
 		{ href: '/history', label: 'History' },
 		{ href: '/preferences/dates', label: 'Preferences', section: '/preferences' },
 		{ href: '/rules', label: 'Rules' },
-		{ href: '/settings', label: 'Settings' }
+		{ href: '/settings', label: 'Settings' },
+		{ href: '/users', label: 'Users' }
 	];
 
 	// A call that gets 401 means the session expired: back to sign-in, then return here.
@@ -38,7 +39,7 @@
 	<header>
 		<a class="brand" href="/">OnCall Scheduler</a>
 		<nav aria-label="Main">
-			{#each links as link (link.href)}
+			{#each data.isAdmin ? links : [] as link (link.href)}
 				<a
 					href={link.href}
 					aria-current={page.url.pathname.startsWith(link.section ?? link.href)
@@ -50,7 +51,13 @@
 			{/each}
 		</nav>
 		<span class="user">
-			{data.user.username}
+			<a
+				href="/account"
+				title="Your account"
+				aria-current={page.url.pathname === '/account' ? 'page' : undefined}
+			>
+				{data.user.name}
+			</a>
 			<button class="link" onclick={logout}>Sign out</button>
 		</span>
 	</header>

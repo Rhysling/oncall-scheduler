@@ -21,6 +21,7 @@ public sealed class TestDb : IDisposable
     public ScheduleStore Schedules => new(Db);
     public CoverageStore Coverage => new(Db);
     public SolverRunStore Runs => new(Db);
+    public UserStore Users => new(Db);
 
     public void Dispose()
     {

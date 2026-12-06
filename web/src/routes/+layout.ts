@@ -14,5 +14,7 @@ export const load: LayoutLoad = async ({ url, depends }) => {
 	if (!user && !onLogin)
 		redirect(307, `/login?next=${encodeURIComponent(url.pathname + url.search)}`);
 	if (user && onLogin) redirect(307, '/');
-	return { user };
+	// Providers have no permissions yet: only their own account.
+	if (user && user.role !== 'Admin' && url.pathname !== '/account') redirect(307, '/account');
+	return { user, isAdmin: user?.role === 'Admin' };
 };

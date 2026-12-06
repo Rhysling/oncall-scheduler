@@ -36,11 +36,11 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
         public override DateTimeOffset GetUtcNow() => new(today.ToDateTime(new TimeOnly(12, 0)), TimeSpan.Zero);
     }
 
-    /// <summary>A client already logged in as admin.</summary>
-    public async Task<HttpClient> LoggedInClient()
+    /// <summary>A client already logged in, by default as the development admin.</summary>
+    public async Task<HttpClient> LoggedInClient(string username = "admin", string password = "admin")
     {
         var client = CreateClient();
-        var response = await client.PostAsJsonAsync("/api/auth/login", new LoginRequest("admin", "admin"), Json);
+        var response = await client.PostAsJsonAsync("/api/auth/login", new LoginRequest(username, password), Json);
         response.EnsureSuccessStatusCode();
         return client;
     }

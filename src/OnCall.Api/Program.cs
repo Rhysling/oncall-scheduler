@@ -32,16 +32,9 @@ builder.Services.AddSingleton<SolverRunStore>();
 builder.Services.AddSingleton<ProblemLoader>();
 builder.Services.AddSingleton<ScheduleService>();
 
-// The single administrator. Production refuses to start without a password hash.
-var account = builder.Configuration.GetSection("Auth").Get<AdminAccount>() ?? new AdminAccount();
-if (string.IsNullOrWhiteSpace(account.PasswordHash))
-{
-    if (!builder.Environment.IsDevelopment())
-        throw new InvalidOperationException("Auth:PasswordHash is not set. Generate one with: dotnet run --project src/OnCall.Api -- hash-password");
-    account = new AdminAccount { Username = account.Username, PasswordHash = PasswordHash.Create("admin") };
-    Console.WriteLine("WARNING: Auth:PasswordHash is not set; using the development login admin / admin.");
-}
-builder.Services.AddSingleton(account);
+builder.Services.AddSingleton<UserStore>();
+// Creates the first administrator when there are no users yet (below, after migrating).
+var bootstrap = builder.Configuration.GetSection("Auth").Get<BootstrapAdmin>() ?? new BootstrapAdmin();
 
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
     .AddCookie(o =>
@@ -55,8 +48,10 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
         // An API: answer 401/403 instead of redirecting to a login page.
         o.Events.OnRedirectToLogin = ctx => { ctx.Response.StatusCode = StatusCodes.Status401Unauthorized; return Task.CompletedTask; };
         o.Events.OnRedirectToAccessDenied = ctx => { ctx.Response.StatusCode = StatusCodes.Status403Forbidden; return Task.CompletedTask; };
+        o.Events.OnValidatePrincipal = Session.Validate;
     });
-builder.Services.AddAuthorization();
+builder.Services.AddAuthorizationBuilder()
+    .AddPolicy(Session.AdminPolicy, p => p.RequireRole(nameof(UserRole.Admin)));
 
 builder.Services.ConfigureHttpJsonOptions(o =>
 {
@@ -70,6 +65,7 @@ builder.Services.AddOpenApi();
 var app = builder.Build();
 
 Migrator.Migrate(db);
+SeedFirstAdmin(app.Services.GetRequiredService<UserStore>(), bootstrap, app.Environment);
 
 app.UseExceptionHandler();
 app.UseDefaultFiles();
@@ -80,19 +76,37 @@ app.UseAuthorization();
 if (app.Environment.IsDevelopment()) app.MapOpenApi(); // /openapi/v1.json, used to generate the TypeScript client
 
 AuthEndpoints.Map(app.MapGroup("/api/auth").RequireAuthorization());
-var api = app.MapGroup("/api").RequireAuthorization();
+var api = app.MapGroup("/api").RequireAuthorization(Session.AdminPolicy); // Admins may do everything; Providers nothing yet
 ReferenceEndpoints.Map(api);
 PreferenceEndpoints.Map(api);
 RuleEndpoints.Map(api);
 SettingsEndpoints.Map(api);
 CoverageEndpoints.Map(api);
 ScheduleEndpoints.Map(api);
+UserEndpoints.Map(api);
 
 // Unknown /api routes are 404s; everything else falls through to the single-page app.
 app.MapFallback("/api/{**rest}", () => Results.NotFound()).AllowAnonymous();
 app.MapFallbackToFile("index.html").AllowAnonymous();
 
 app.Run();
+
+// With no users yet, the administrator from configuration (Auth:Username, Auth:PasswordHash) becomes the first one.
+// Production refuses to start without a hash; Development falls back to admin / admin.
+static void SeedFirstAdmin(UserStore users, BootstrapAdmin admin, IHostEnvironment env)
+{
+    if (users.Any()) return;
+    var hash = admin.PasswordHash;
+    if (string.IsNullOrWhiteSpace(hash))
+    {
+        if (!env.IsDevelopment())
+            throw new InvalidOperationException(
+                "There are no users and Auth:PasswordHash is not set. Generate one with: dotnet run --project src/OnCall.Api -- hash-password");
+        hash = PasswordHash.Create("admin");
+        Console.WriteLine($"WARNING: Auth:PasswordHash is not set; created the development login {admin.Username} / admin.");
+    }
+    users.Add(new UserInput(admin.Username, "Administrator", null, null, UserRole.Admin), hash);
+}
 
 /// <summary>Exposed for WebApplicationFactory in tests.</summary>
 public partial class Program;

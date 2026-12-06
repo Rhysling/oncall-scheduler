@@ -16,6 +16,9 @@ export type Slot = Schemas['SlotDto'];
 export type SolveOutcome = Schemas['SolveOutcomeDto'];
 export type Conflict = Schemas['ConflictDto'];
 export type AuditEntry = Schemas['AssignmentChangeRow'];
+export type User = Schemas['UserRow'];
+export type UserRole = Schemas['UserRole'];
+export type CurrentUser = Schemas['CurrentUser'];
 
 /** A failed API call, with the message from the API's ProblemDetails where there is one. */
 export class ApiError extends Error {

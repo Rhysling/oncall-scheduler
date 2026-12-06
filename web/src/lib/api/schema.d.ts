@@ -52,6 +52,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/auth/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["ChangeOwnPassword"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/providers": {
         parameters: {
             query?: never;
@@ -596,6 +612,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["ListUsers"];
+        put?: never;
+        post: operations["AddUser"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/users/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["UpdateUser"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/users/{id}/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["SetUserPassword"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -630,6 +694,10 @@ export interface components {
             /** Format: int32 */
             backupProviderId: null | number;
             reason: null | string;
+        };
+        ChangeOwnPasswordRequest: {
+            currentPassword: string;
+            newPassword: string;
         };
         ClosureInput: {
             reason: null | string;
@@ -677,7 +745,11 @@ export interface components {
             message: string;
         };
         CurrentUser: {
+            /** Format: int32 */
+            id: number;
             username: string;
+            name: string;
+            role: components["schemas"]["UserRole"];
         };
         DatePreferenceRow: {
             /** Format: int32 */
@@ -803,6 +875,16 @@ export interface components {
         };
         NameInput: {
             name: null | string;
+        };
+        NewUserInput: {
+            username: string;
+            name: string;
+            email: null | string;
+            cellPhone: null | string;
+            role: components["schemas"]["UserRole"];
+            password: string;
+            /** @default true */
+            active: boolean;
         };
         PinInput: {
             pinned: boolean;
@@ -930,6 +1012,9 @@ export interface components {
              */
             adHocRule: number;
         };
+        SetPasswordInput: {
+            password: string;
+        };
         SlotDto: {
             /** Format: int32 */
             facilityId: number;
@@ -985,6 +1070,29 @@ export interface components {
         };
         /** @enum {unknown} */
         SolveStatus: "Optimal" | "Feasible" | "Infeasible" | "Unknown" | "Invalid";
+        UserInput: {
+            username: string;
+            name: string;
+            email: null | string;
+            cellPhone: null | string;
+            role: components["schemas"]["UserRole"];
+            /** @default true */
+            active: boolean;
+        };
+        /** @enum {unknown} */
+        UserRole: "Admin" | "Provider";
+        UserRow: {
+            /** Format: int32 */
+            id: number;
+            username: string;
+            name: string;
+            email: null | string;
+            cellPhone: null | string;
+            role: components["schemas"]["UserRole"];
+            active: boolean;
+            createdAt: string;
+            updatedAt: string;
+        };
         Violation: {
             rule: string;
             description: string;
@@ -1064,6 +1172,28 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["CurrentUser"];
                 };
+            };
+        };
+    };
+    ChangeOwnPassword: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangeOwnPasswordRequest"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -2166,6 +2296,100 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ListUsers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserRow"][];
+                };
+            };
+        };
+    };
+    AddUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewUserInput"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserRow"];
+                };
+            };
+        };
+    };
+    UpdateUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UserInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserRow"];
+                };
+            };
+        };
+    };
+    SetUserPassword: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetPasswordInput"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
                 headers: {
                     [name: string]: unknown;
                 };
