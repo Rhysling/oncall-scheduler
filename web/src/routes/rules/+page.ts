@@ -8,5 +8,5 @@ export const load: PageLoad = async ({ depends, parent }) => {
 		call(api.GET('/api/providers')),
 		call(api.GET('/api/rules'))
 	]);
-	return { providers: providers.sort((a, b) => a.name.localeCompare(b.name)), rules };
+	return { providers: providers.sort((a, b) => a.shortName.localeCompare(b.shortName)), rules };
 };

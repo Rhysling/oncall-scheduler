@@ -125,6 +125,7 @@
 				p.id,
 				{
 					name: p.name,
+					shortName: p.shortName,
 					noBalancing: p.noBalancing ?? false,
 					days: 0,
 					weekend: 0,
@@ -149,7 +150,7 @@
 		}
 		return [...rows.values()]
 			.filter((r) => r.days > 0 || r.cost > 0)
-			.sort((a, b) => a.name.localeCompare(b.name));
+			.sort((a, b) => a.shortName.localeCompare(b.shortName));
 	});
 
 	async function run(action: () => Promise<void>) {

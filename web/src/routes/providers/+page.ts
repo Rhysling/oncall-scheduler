@@ -5,7 +5,7 @@ export const load: PageLoad = async ({ depends, parent }) => {
 	await parent(); // the layout checks the session first
 	depends('app:providers');
 	const providers = (await call(api.GET('/api/providers'))).sort((a, b) =>
-		a.name.localeCompare(b.name)
+		a.shortName.localeCompare(b.shortName)
 	);
 	const periods = await Promise.all(
 		providers.map((p) =>

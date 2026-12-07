@@ -21,5 +21,6 @@ export const load: PageLoad = async ({ params, depends, parent }) => {
 		call(api.GET('/api/facilities/closures', { params: { query } })),
 		call(api.GET('/api/schedules/{id}/audit', { params: { path } }))
 	]);
+	providers.sort((a, b) => a.shortName.localeCompare(b.shortName));
 	return { detail, providers, facilities, holidays, closures, audit };
 };

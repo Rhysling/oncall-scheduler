@@ -13,7 +13,7 @@ export const load: PageLoad = async ({ url, depends, parent }) => {
 		call(api.GET('/api/rules')),
 		call(api.GET('/api/holidays', { params: { query } }))
 	]);
-	providers.sort((a, b) => a.name.localeCompare(b.name));
+	providers.sort((a, b) => a.shortName.localeCompare(b.shortName));
 	const periods = await Promise.all(
 		providers.map((p) =>
 			call(api.GET('/api/providers/{id}/fte-periods', { params: { path: { id: p.id } } }))
