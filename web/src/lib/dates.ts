@@ -52,6 +52,12 @@ export function monthDays(year: number, month: number): string[] {
 	return Array.from({ length: daysInMonth(year, month) }, (_, i) => toIso(year, month, i + 1));
 }
 
+export function addDays(iso: string, n: number): string {
+	const [y, m, d] = parts(iso);
+	const t = new Date(Date.UTC(y, m - 1, d + n));
+	return toIso(t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate());
+}
+
 export function monthRange(year: number, month: number): { from: string; to: string } {
 	return { from: toIso(year, month, 1), to: toIso(year, month, daysInMonth(year, month)) };
 }

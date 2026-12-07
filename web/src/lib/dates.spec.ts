@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+	addDays,
 	addMonths,
 	dayLabel,
 	formatYearMonth,
@@ -32,6 +33,8 @@ describe('dates', () => {
 		expect(addMonths({ year: 2026, month: 12 }, 1)).toEqual({ year: 2027, month: 1 });
 		expect(addMonths({ year: 2027, month: 1 }, -1)).toEqual({ year: 2026, month: 12 });
 		expect(nextMonth(new Date(2026, 11, 4))).toEqual({ year: 2027, month: 1 });
+		expect(addDays('2026-12-31', 1)).toBe('2027-01-01');
+		expect(addDays('2027-03-01', -1)).toBe('2027-02-28');
 	});
 
 	it('round-trips year-month text and rejects nonsense', () => {

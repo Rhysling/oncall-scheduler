@@ -1,8 +1,9 @@
 <script lang="ts">
 	import { invalidate } from '$app/navigation';
 	import CodeInput from '#lib/components/CodeInput.svelte';
-	import { api, call, messageOf, type Closure, type Facility } from '#lib/api/client.ts';
-	import { dayLabel, shortDate } from '#lib/dates.ts';
+	import { api, call, messageOf, type Facility } from '#lib/api/client.ts';
+	import { closureDates, closureRuns, type ClosureRun } from '#lib/closures.ts';
+	import { dayOfWeekLabel, shortDate } from '#lib/dates.ts';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -28,9 +29,17 @@
 	let busy = $state(false);
 	let adding = $state<Draft>(blank());
 	let editing = $state<({ id: number } & Draft) | null>(null);
-	let closure = $state({ facilityId: 0, date: '', reason: '' });
+	let closure = $state({ facilityId: 0, date: '', through: '', reason: '' });
 
 	const facilityName = $derived(new Map(data.facilities.map((f) => [f.id, f.name])));
+	const runs = $derived(closureRuns(data.closures));
+
+	function runText(r: ClosureRun): string {
+		const from = `${dayOfWeekLabel(r.from)}, ${shortDate(r.from)}`;
+		return r.from === r.through
+			? from
+			: `${from} – ${dayOfWeekLabel(r.through)}, ${shortDate(r.through)}`;
+	}
 
 	const toBody = (d: Draft) => ({
 		name: d.name.trim(),
@@ -121,24 +130,31 @@
 		event.preventDefault();
 		const c = { ...closure };
 		run(async () => {
-			await call(
-				api.PUT('/api/facilities/{id}/closures/{date}', {
-					params: { path: { id: c.facilityId, date: c.date } },
-					body: { reason: c.reason.trim() || null }
-				})
-			);
-			closure = { ...closure, date: '', reason: '' };
+			const reason = c.reason.trim() || null;
+			// One row per day; saving a day that is already closed just updates its reason.
+			for (const date of closureDates(c.date, c.through))
+				await call(
+					api.PUT('/api/facilities/{id}/closures/{date}', {
+						params: { path: { id: c.facilityId, date } },
+						body: { reason }
+					})
+				);
+			closure = { ...closure, date: '', through: '', reason: '' };
 		});
 	}
 
-	function removeClosure(c: Closure) {
-		run(() =>
-			call(
-				api.DELETE('/api/facilities/{id}/closures/{date}', {
-					params: { path: { id: c.facilityId, date: c.date } }
-				})
-			)
-		);
+	function removeRun(r: ClosureRun) {
+		const days = r.dates.length;
+		if (days > 1 && !confirm(`Remove all ${days} days for ${facilityName.get(r.facilityId)}?`))
+			return;
+		run(async () => {
+			for (const date of r.dates)
+				await call(
+					api.DELETE('/api/facilities/{id}/closures/{date}', {
+						params: { path: { id: r.facilityId, date } }
+					})
+				);
+		});
 	}
 
 	$effect(() => {
@@ -249,24 +265,28 @@
 			</select>
 		</label>
 		<label class="field">Date <input type="date" bind:value={closure.date} required /></label>
+		<label class="field">
+			Through (optional)
+			<input type="date" bind:value={closure.through} min={closure.date || undefined} />
+		</label>
 		<label class="field grow">Reason <input bind:value={closure.reason} /></label>
 		<button class="primary" type="submit" disabled={busy}>Add</button>
 	</form>
 {/if}
 
-{#if data.closures.length > 0}
+{#if runs.length > 0}
 	<table class="closures">
 		<thead>
-			<tr><th>Date</th><th>Facility</th><th>Reason</th><th></th></tr>
+			<tr><th>Dates</th><th>Facility</th><th>Reason</th><th></th></tr>
 		</thead>
 		<tbody>
-			{#each data.closures as c (`${c.facilityId}|${c.date}`)}
+			{#each runs as r (`${r.facilityId}|${r.from}`)}
 				<tr>
-					<td>{dayLabel(c.date)}, {shortDate(c.date)}</td>
-					<td>{facilityName.get(c.facilityId)}</td>
-					<td>{c.reason ?? ''}</td>
+					<td>{runText(r)}</td>
+					<td>{facilityName.get(r.facilityId)}</td>
+					<td>{r.reason ?? ''}</td>
 					<td>
-						<button class="danger" onclick={() => removeClosure(c)} disabled={busy}>Remove</button>
+						<button class="danger" onclick={() => removeRun(r)} disabled={busy}>Remove</button>
 					</td>
 				</tr>
 			{/each}
