@@ -10,7 +10,7 @@ export const load: PageLoad = async ({ depends, parent }) => {
 		call(api.GET('/api/preferences/facilities', { params: { query: {} } }))
 	]);
 	return {
-		providers: providers.sort((a, b) => a.name.localeCompare(b.name)),
+		providers: providers.sort((a, b) => a.shortName.localeCompare(b.shortName)),
 		facilities: facilities.sort((a, b) => a.name.localeCompare(b.name)),
 		preferences
 	};
