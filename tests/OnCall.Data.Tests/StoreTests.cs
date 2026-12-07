@@ -432,14 +432,67 @@ public class HistoryScheduleTests
         var draft = t.Schedules.CreateDraft(2026, 12, [new Assignment(f, new(2026, 12, 1), a)]);
         Assert.Throws<InvalidOperationException>(() => t.Schedules.MoveToHistory(draft, Today));
 
+        t.Schedules.Publish(draft);
         var future = t.Schedules.CreateDraft(2027, 1, []);
         t.Schedules.Publish(future);
         Assert.Throws<InvalidOperationException>(() => t.Schedules.MoveToHistory(future, Today));
 
-        t.Schedules.Publish(draft);
         t.Schedules.MoveToHistory(draft, Today, "admin", "month over");
         Assert.Equal(ScheduleStatus.History, t.Schedules.Get(draft)!.Schedule.Status);
         Assert.Throws<InvalidOperationException>(() => t.Schedules.MoveToHistory(draft, Today));
+    }
+
+    [Fact]
+    public void Publishing_needs_every_earlier_month_published_or_history()
+    {
+        var (t, a, _, f, _) = Seed();
+        using var _t = t;
+        t.Schedules.ImportHistory([new Assignment(f, Jan10, a)]);
+        var feb = t.Schedules.CreateDraft(2026, 2, []);
+        var mar = t.Schedules.CreateDraft(2026, 3, []);
+
+        var e = Assert.Throws<InvalidOperationException>(() => t.Schedules.Publish(mar));
+        Assert.Contains("2026-02", e.Message);
+
+        t.Schedules.Publish(feb);
+        t.Schedules.CreateDraft(2026, 2, []); // a leftover draft beside the published one doesn't block
+        t.Schedules.Publish(mar);
+
+        var may = t.Schedules.CreateDraft(2026, 5, []); // April has no schedule at all: a gap blocks too
+        e = Assert.Throws<InvalidOperationException>(() => t.Schedules.Publish(may));
+        Assert.Contains("2026-04", e.Message);
+    }
+
+    [Fact]
+    public void Moving_to_history_needs_every_earlier_month_in_history()
+    {
+        var (t, _, _, _, _) = Seed();
+        using var _t = t;
+        var oct = t.Schedules.CreateDraft(2026, 10, []);
+        var nov = t.Schedules.CreateDraft(2026, 11, []);
+        t.Schedules.Publish(oct);
+        t.Schedules.Publish(nov);
+
+        var e = Assert.Throws<InvalidOperationException>(() => t.Schedules.MoveToHistory(nov, Today));
+        Assert.Contains("2026-10", e.Message);
+
+        t.Schedules.MoveToHistory(oct, Today);
+        t.Schedules.CreateDraft(2026, 11, []); // a draft in the same month doesn't matter
+        t.Schedules.MoveToHistory(nov, Today);
+    }
+
+    [Fact]
+    public void A_gap_month_blocks_moving_later_months_to_history()
+    {
+        var (t, a, _, f, _) = Seed();
+        using var _t = t;
+        t.Schedules.ImportHistory([new Assignment(f, new(2026, 9, 1), a)]);
+        var nov = t.Schedules.CreateDraft(2026, 11, []);
+        using (var s = t.Db.Open()) // published directly, skipping the publish check, to set up the gap
+            s.Execute("UPDATE schedule SET status = 'Published', published_at = 'x' WHERE id = $id", ("$id", nov));
+
+        var e = Assert.Throws<InvalidOperationException>(() => t.Schedules.MoveToHistory(nov, Today));
+        Assert.Contains("2026-10", e.Message);
     }
 
     [Fact]

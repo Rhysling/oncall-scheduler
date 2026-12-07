@@ -189,7 +189,10 @@ public sealed class ScheduleStore(Db db)
         if (rows == 0) throw new InvalidOperationException($"No provider is assigned on {date:yyyy-MM-dd} to pin.");
     }
 
-    /// <summary>Publishes a draft. Fails if the month already has a published or history schedule.</summary>
+    /// <summary>
+    /// Publishes a draft. Fails if the month already has a published or history schedule, or an earlier month
+    /// (from the first month with any schedule) has none.
+    /// </summary>
     public void Publish(int scheduleId)
     {
         using var s = db.Open();
@@ -200,6 +203,9 @@ public sealed class ScheduleStore(Db db)
         var existing = OfRecordId(s, schedule.Year, schedule.Month);
         if (existing is not null)
             throw new InvalidOperationException($"{schedule.Year}-{schedule.Month:00} already has a published schedule (id {existing}); edit that one instead.");
+        if (EarlierMonthsWithout(s, schedule.Year, schedule.Month, "'Published', 'History'") is { Length: > 0 } unpublished)
+            throw new InvalidOperationException(
+                $"Earlier months must be published or history first; {unpublished} {(unpublished.Contains(',') ? "aren't" : "isn't")} yet.");
         s.Execute("UPDATE schedule SET status = 'Published', published_at = $at WHERE id = $id", ("$id", scheduleId), ("$at", Dates.Now()));
         s.Commit();
     }
@@ -207,6 +213,7 @@ public sealed class ScheduleStore(Db db)
     /// <summary>
     /// Moves a published schedule for the current month or earlier to history: from then on it isn't checked
     /// against the rules, its pins are cleared, and edits go on being audited in the same trail. It can't be undone.
+    /// Every earlier month, from the first month with any schedule, must already be history.
     /// </summary>
     public void MoveToHistory(int scheduleId, DateOnly today, string changedBy = "admin", string? reason = null)
     {
@@ -219,6 +226,9 @@ public sealed class ScheduleStore(Db db)
                 : "Only a published schedule can be moved to history.");
         if (new DateOnly(schedule.Year, schedule.Month, 1) > new DateOnly(today.Year, today.Month, 1))
             throw new InvalidOperationException($"{schedule.Year}-{schedule.Month:00} is a future month; only the current month or earlier can be moved to history.");
+        if (EarlierMonthsWithout(s, schedule.Year, schedule.Month, "'History'") is { Length: > 0 } notHistory)
+            throw new InvalidOperationException(
+                $"Earlier months must be moved to history first; {notHistory} {(notHistory.Contains(',') ? "aren't" : "isn't")} history yet.");
         s.Execute("UPDATE schedule SET status = 'History', history_at = $at WHERE id = $id", ("$id", scheduleId), ("$at", Dates.Now()));
         s.Execute("UPDATE schedule_assignment SET pinned = 0 WHERE schedule_id = $id", ("$id", scheduleId));
         Audit(s, scheduleId, null, null, "history", null, null, changedBy, reason);
@@ -313,6 +323,23 @@ public sealed class ScheduleStore(Db db)
         var id = s.Scalar<long?>("SELECT id FROM schedule WHERE year = $y AND month = $m AND status = 'History'", ("$y", year), ("$m", month));
         if (id is not null)
             throw new InvalidOperationException($"{year}-{month:00} is recorded as history (schedule id {id}); it can't get a new draft or be published.");
+    }
+
+    /// <summary>
+    /// The months before this one, from the first month that has any schedule, with no schedule having one of
+    /// <paramref name="statuses"/> (a SQL list of status literals), as "2026-01, 2026-02", or "" if none. A month with
+    /// no schedule at all counts (a gap); leftover drafts in a month that has one don't.
+    /// </summary>
+    private static string EarlierMonthsWithout(DbSession s, int year, int month, string statuses)
+    {
+        var target = year * 12 + month - 1; // months counted from year 0, January = 0
+        var first = s.Scalar<long?>("SELECT MIN(year * 12 + month - 1) FROM schedule");
+        if (first is null || first >= target) return "";
+        var done = s.Query($"SELECT DISTINCT year * 12 + month - 1 AS m FROM schedule WHERE status IN ({statuses})",
+            r => r.Int("m")).ToHashSet();
+        return string.Join(", ", Enumerable.Range((int)first, target - (int)first)
+            .Where(m => !done.Contains(m))
+            .Select(m => $"{m / 12}-{m % 12 + 1:00}"));
     }
 
     private static string Describe(ScheduleStatus status) => status == ScheduleStatus.History ? "history" : "published";
