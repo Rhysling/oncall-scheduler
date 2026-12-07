@@ -948,6 +948,8 @@ export interface components {
             slots: components["schemas"]["SlotDto"][];
             evaluation: null | components["schemas"]["EvaluationDto"];
             missingDays: components["schemas"]["FacilityDay"][];
+            earlierDrafts: components["schemas"]["ScheduleRow"][];
+            resolveReason: null | string;
         };
         ScheduleRow: {
             /** Format: int32 */

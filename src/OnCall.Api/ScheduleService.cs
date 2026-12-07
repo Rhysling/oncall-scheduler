@@ -19,9 +19,12 @@ public sealed record FacilityDay(int FacilityId, DateOnly Date);
 /// A schedule with its slots. Drafts and published schedules are scored against the current rules (Evaluation);
 /// a history schedule is not (Evaluation is null) and lists instead the facility-days that needed coverage but have
 /// no provider (MissingDays, empty otherwise).
+/// For a draft only (empty or null otherwise): EarlierDrafts are the drafts that stand in for earlier months with
+/// no published or history schedule (each month's latest draft), as the history is now; ResolveReason, when set,
+/// says why the draft must be re-solved before it can be published (the history it was solved against has changed).
 /// </summary>
 public sealed record ScheduleDetailDto(ScheduleRow Schedule, IReadOnlyList<SlotDto> Slots, EvaluationDto? Evaluation,
-    IReadOnlyList<FacilityDay> MissingDays);
+    IReadOnlyList<FacilityDay> MissingDays, IReadOnlyList<ScheduleRow> EarlierDrafts, string? ResolveReason);
 
 public sealed record ConflictDto(string Summary, IReadOnlyList<ConflictItemDto> Items);
 
@@ -59,6 +62,9 @@ public sealed class ScheduleService(ProblemLoader loader, ScheduleStore schedule
         if (year is < 2000 or > 2100 || month is < 1 or > 12) throw new ArgumentException($"{year}-{month:00} is not a valid month.");
         if (schedules.GetOfRecord(year, month)?.Schedule is { Status: ScheduleStatus.History } history)
             throw new InvalidOperationException($"{year}-{month:00} is recorded as history (schedule id {history.Id}); it can't get a new draft.");
+        if (schedules.EmptyMonthsBefore(year, month) is { Count: > 0 } empty)
+            throw new InvalidOperationException(
+                $"Every earlier month needs a schedule (at least a draft) before {year}-{month:00} can be generated; {string.Join(", ", empty)} {(empty.Count == 1 ? "has" : "have")} none.");
 
         var problem = loader.Load(year, month);
         if (source is not null)
@@ -85,7 +91,7 @@ public sealed class ScheduleService(ProblemLoader loader, ScheduleStore schedule
         if (result.Status is SolveStatus.Optimal or SolveStatus.Feasible)
         {
             var name = source is null ? $"Generated {DateTime.Now:yyyy-MM-dd HH:mm}" : $"Re-solve of #{source.Schedule.Id}";
-            scheduleId = schedules.CreateDraft(year, month, result.Assignments, name);
+            scheduleId = schedules.CreateDraft(year, month, result.Assignments, name, HistoryBasis.Of(problem));
             if (source is not null) CarryOver(source, scheduleId.Value, result.Assignments);
             runs.AttachSchedule(runId, scheduleId.Value);
         }
@@ -98,19 +104,38 @@ public sealed class ScheduleService(ProblemLoader loader, ScheduleStore schedule
     {
         var detail = schedules.Get(scheduleId) ?? throw new KeyNotFoundException($"No schedule with id {scheduleId}.");
         var slots = detail.Slots.Select(s => new SlotDto(s.FacilityId, s.Date, s.ProviderId, s.BackupProviderId, s.Pinned)).ToList();
+        var (year, month) = (detail.Schedule.Year, detail.Schedule.Month);
         if (detail.Schedule.Status == ScheduleStatus.History)
-            return new ScheduleDetailDto(detail.Schedule, slots, null,
-                MissingDays(detail.Schedule.Year, detail.Schedule.Month, detail.Assignments));
+            return new ScheduleDetailDto(detail.Schedule, slots, null, MissingDays(year, month, detail.Assignments), [], null);
 
         // With the pins: a pinned no-balancing provider's slot is allowed (a hand edit pins it).
-        var problem = loader.Load(detail.Schedule.Year, detail.Schedule.Month)
+        var problem = loader.Load(year, month)
             .WithPins(detail.Slots.Where(s => s.Pinned).Select(s => s.ToAssignment()).ToList());
         var evaluation = Evaluator.Evaluate(problem, detail.Assignments);
         var backups = BackupChecks.Check(problem, detail.Slots.Select(s => new BackupSlot(s.FacilityId, s.Date, s.ProviderId, s.BackupProviderId)).ToList());
+        var isDraft = detail.Schedule.Status == ScheduleStatus.Draft;
         return new ScheduleDetailDto(detail.Schedule, slots,
             new EvaluationDto(evaluation.TotalCost, evaluation.IsFeasible, evaluation.CostByRule, evaluation.Costs, evaluation.Violations, backups),
-            []);
+            [],
+            isDraft ? schedules.DraftsUsedBefore(year, month) : [],
+            isDraft ? ResolveReason(schedules.HistoryBasisOf(scheduleId), HistoryBasis.Of(problem)) : null);
     }
+
+    /// <summary>
+    /// Publishes a draft, provided it was solved against the history as it is now (see
+    /// <see cref="ScheduleStore.Publish"/>).
+    /// </summary>
+    public ScheduleDetailDto Publish(int scheduleId)
+    {
+        var schedule = schedules.Get(scheduleId)?.Schedule ?? throw new KeyNotFoundException($"No schedule with id {scheduleId}.");
+        schedules.Publish(scheduleId, HistoryBasis.Of(loader.Load(schedule.Year, schedule.Month)));
+        return Detail(scheduleId);
+    }
+
+    private static string? ResolveReason(string? solvedAgainst, string current) =>
+        solvedAgainst is null ? "This draft doesn't record the history it was solved against (it was made before that was kept). Re-solve it before publishing."
+        : solvedAgainst != current ? "Earlier months' schedules have changed since this draft was solved (a draft it used was edited or replaced, or a published or history month was edited), so it's out of date. Re-solve it before publishing."
+        : null;
 
     /// <summary>
     /// Facility-days of a month that needed coverage (facility open, not closed that day) but have no provider in

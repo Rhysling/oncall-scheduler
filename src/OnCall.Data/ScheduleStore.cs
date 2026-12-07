@@ -44,12 +44,17 @@ public sealed record ImportedMonth(int Year, int Month, int ScheduleId, bool Cre
 /// </summary>
 public sealed class ScheduleStore(Db db)
 {
-    public int CreateDraft(int year, int month, IEnumerable<Assignment> assignments, string? name = null)
+    /// <summary>
+    /// A new draft. <paramref name="historyBasis"/> is the <see cref="HistoryBasis"/> it was solved against; a draft
+    /// without one can't be published when <see cref="Publish"/> is given a basis to check.
+    /// </summary>
+    public int CreateDraft(int year, int month, IEnumerable<Assignment> assignments, string? name = null, string? historyBasis = null)
     {
         using var s = db.Open();
         s.Begin();
         RequireNoHistory(s, year, month);
-        var id = (int)s.Insert("INSERT INTO schedule (year, month, name) VALUES ($y, $m, $name)", ("$y", year), ("$m", month), ("$name", name));
+        var id = (int)s.Insert("INSERT INTO schedule (year, month, name, history_basis) VALUES ($y, $m, $name, $basis)",
+            ("$y", year), ("$m", month), ("$name", name), ("$basis", historyBasis));
         foreach (var a in assignments)
         {
             RequireInMonth(year, month, a.Date);
@@ -60,15 +65,17 @@ public sealed class ScheduleStore(Db db)
         return id;
     }
 
-    /// <summary>A new draft copying another schedule's slots (backups and pins included).</summary>
+    /// <summary>A new draft copying another schedule's slots (backups and pins included) and its history basis.</summary>
     public int CopyAsDraft(int scheduleId, string? name = null)
     {
         var source = Get(scheduleId) ?? throw new KeyNotFoundException($"No schedule with id {scheduleId}.");
         using var s = db.Open();
         s.Begin();
         RequireNoHistory(s, source.Schedule.Year, source.Schedule.Month);
-        var id = (int)s.Insert("INSERT INTO schedule (year, month, name) VALUES ($y, $m, $name)",
-            ("$y", source.Schedule.Year), ("$m", source.Schedule.Month), ("$name", name));
+        var id = (int)s.Insert("""
+            INSERT INTO schedule (year, month, name, history_basis)
+            SELECT year, month, $name, history_basis FROM schedule WHERE id = $old
+            """, ("$old", scheduleId), ("$name", name));
         s.Execute("""
             INSERT INTO schedule_assignment (schedule_id, facility_id, date, provider_id, backup_provider_id, pinned)
             SELECT $new, facility_id, date, provider_id, backup_provider_id, pinned FROM schedule_assignment WHERE schedule_id = $old
@@ -189,11 +196,22 @@ public sealed class ScheduleStore(Db db)
         if (rows == 0) throw new InvalidOperationException($"No provider is assigned on {date:yyyy-MM-dd} to pin.");
     }
 
+    /// <summary>The <see cref="HistoryBasis"/> a schedule was solved against, or null if none was recorded.</summary>
+    public string? HistoryBasisOf(int scheduleId)
+    {
+        using var s = db.Open();
+        Header(s, scheduleId);
+        return s.Scalar<string?>("SELECT history_basis FROM schedule WHERE id = $id", ("$id", scheduleId));
+    }
+
     /// <summary>
     /// Publishes a draft. Fails if the month already has a published or history schedule, or an earlier month
-    /// (from the first month with any schedule) has none.
+    /// (from the first month with any schedule) has none. When <paramref name="currentHistoryBasis"/> is given (the
+    /// API always gives it), it also fails unless the draft was solved against that same history, so a draft must be
+    /// re-solved after the earlier months it used change: a draft it used edited or replaced by another, or a
+    /// published or history month edited or imported into.
     /// </summary>
-    public void Publish(int scheduleId)
+    public void Publish(int scheduleId, string? currentHistoryBasis = null)
     {
         using var s = db.Open();
         s.Begin();
@@ -206,6 +224,16 @@ public sealed class ScheduleStore(Db db)
         if (EarlierMonthsWithout(s, schedule.Year, schedule.Month, "'Published', 'History'") is { Length: > 0 } unpublished)
             throw new InvalidOperationException(
                 $"Earlier months must be published or history first; {unpublished} {(unpublished.Contains(',') ? "aren't" : "isn't")} yet.");
+        if (currentHistoryBasis is not null)
+        {
+            var basis = s.Scalar<string?>("SELECT history_basis FROM schedule WHERE id = $id", ("$id", scheduleId));
+            if (basis is null)
+                throw new InvalidOperationException(
+                    "This draft doesn't record the history it was solved against (it was made before that was kept). Re-solve it, then publish the new draft.");
+            if (basis != currentHistoryBasis)
+                throw new InvalidOperationException(
+                    "Earlier months' schedules have changed since this draft was solved, so it's out of date. Re-solve it, then publish the new draft.");
+        }
         s.Execute("UPDATE schedule SET status = 'Published', published_at = $at WHERE id = $id", ("$id", scheduleId), ("$at", Dates.Now()));
         s.Commit();
     }
@@ -326,20 +354,58 @@ public sealed class ScheduleStore(Db db)
     }
 
     /// <summary>
+    /// The ids of the schedule each month is solved against: its schedule of record, or, with none, its latest draft
+    /// (highest id, i.e. the most recently created). One per month that has any schedule.
+    /// </summary>
+    internal const string SolvingSourceIdsSql = """
+        SELECT COALESCE(
+            (SELECT r.id FROM schedule r WHERE r.year = m.year AND r.month = m.month AND r.status IN ('Published', 'History')),
+            (SELECT MAX(d.id) FROM schedule d WHERE d.year = m.year AND d.month = m.month AND d.status = 'Draft'))
+        FROM (SELECT DISTINCT year, month FROM schedule) m
+        """;
+
+    /// <summary>
+    /// The months before this one whose latest draft stands in for a schedule of record when this month is solved
+    /// (see <see cref="CoverageStore.CoverageForSolving"/>), oldest first.
+    /// </summary>
+    public List<ScheduleRow> DraftsUsedBefore(int year, int month)
+    {
+        using var s = db.Open();
+        return s.Query($"""
+            {SelectSchedule} WHERE id IN ({SolvingSourceIdsSql}) AND status = 'Draft' AND year * 12 + month < $target
+            ORDER BY year, month
+            """, MapSchedule, ("$target", year * 12 + month));
+    }
+
+    /// <summary>
+    /// The months before this one, from the first month that has any schedule, with no schedule at all (not even a
+    /// draft), as "yyyy-MM". A month can't be generated while there are any.
+    /// </summary>
+    public List<string> EmptyMonthsBefore(int year, int month)
+    {
+        using var s = db.Open();
+        return MonthsWithout(s, year, month, "'Draft', 'Published', 'History'");
+    }
+
+    /// <summary>
     /// The months before this one, from the first month that has any schedule, with no schedule having one of
     /// <paramref name="statuses"/> (a SQL list of status literals), as "2026-01, 2026-02", or "" if none. A month with
     /// no schedule at all counts (a gap); leftover drafts in a month that has one don't.
     /// </summary>
-    private static string EarlierMonthsWithout(DbSession s, int year, int month, string statuses)
+    private static string EarlierMonthsWithout(DbSession s, int year, int month, string statuses) =>
+        string.Join(", ", MonthsWithout(s, year, month, statuses));
+
+    private static List<string> MonthsWithout(DbSession s, int year, int month, string statuses)
     {
         var target = year * 12 + month - 1; // months counted from year 0, January = 0
         var first = s.Scalar<long?>("SELECT MIN(year * 12 + month - 1) FROM schedule");
-        if (first is null || first >= target) return "";
+        if (first is null || first >= target) return [];
         var done = s.Query($"SELECT DISTINCT year * 12 + month - 1 AS m FROM schedule WHERE status IN ({statuses})",
             r => r.Int("m")).ToHashSet();
-        return string.Join(", ", Enumerable.Range((int)first, target - (int)first)
+        return Enumerable.Range((int)first, target - (int)first)
             .Where(m => !done.Contains(m))
-            .Select(m => $"{m / 12}-{m % 12 + 1:00}"));
+            .Select(m => $"{m / 12}-{m % 12 + 1:00}")
+            .ToList();
     }
 
     private static string Describe(ScheduleStatus status) => status == ScheduleStatus.History ? "history" : "published";

@@ -339,7 +339,12 @@
 		<button onclick={copy} disabled={busy}>Copy as draft</button>
 	{/if}
 	{#if !isOfRecord}
-		<button class="primary" onclick={publish} disabled={busy || !detail.evaluation?.isFeasible}>
+		<button
+			class="primary"
+			onclick={publish}
+			disabled={busy || !detail.evaluation?.isFeasible || detail.resolveReason != null}
+			title={detail.resolveReason ?? undefined}
+		>
 			Publish
 		</button>
 		<button class="danger" onclick={remove} disabled={busy}>Delete</button>
@@ -355,6 +360,21 @@
 
 {#if error}<p class="error" role="alert">{error}</p>{/if}
 {#if outcome}<SolveOutcomeView {outcome} />{/if}
+
+{#if detail.resolveReason}
+	<p class="error small" role="alert">{detail.resolveReason}</p>
+{/if}
+{#if detail.earlierDrafts.length > 0}
+	<p class="notice small">
+		Earlier {detail.earlierDrafts.length === 1 ? 'month' : 'months'} not yet published; this draft is
+		balanced against {detail.earlierDrafts.length === 1 ? 'its' : 'their'} latest
+		{detail.earlierDrafts.length === 1 ? 'draft' : 'drafts'}:
+		{#each detail.earlierDrafts as d, i (d.id)}{i > 0 ? ', ' : ''}<a href="/schedules/{d.id}">
+				{monthName({ year: d.year, month: d.month })} ({d.name ?? `#${d.id}`})
+			</a>{/each}. If {detail.earlierDrafts.length === 1 ? 'it changes' : 'any of them change'}, or
+		another draft is published instead, this draft must be re-solved before it can be published.
+	</p>
+{/if}
 
 {#if isOfRecord}
 	<p class="notice small row">

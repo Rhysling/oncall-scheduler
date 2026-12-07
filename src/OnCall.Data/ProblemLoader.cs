@@ -62,7 +62,8 @@ public sealed class ProblemLoader(Db db)
             NoCoverageNeeded = noCoverage,
             FtePeriods = fte.Where(p => providerIds.Contains(p.ProviderId)).ToList(),
             Holidays = reference.Holidays(first.AddMonths(-11), last).Select(x => x.Date).ToHashSet(),
-            History = historyFrom < first ? new CoverageStore(db).CoverageOfRecord(historyFrom, first.AddDays(-1)) : [],
+            // Each earlier month's schedule of record, or its latest draft if it has none.
+            History = historyFrom < first ? new CoverageStore(db).CoverageForSolving(historyFrom, first.AddDays(-1)) : [],
             HistoryStartsOn = historyStartsOn,
             // Rules naming providers who are no longer around can't affect this month.
             AdHocRules = new RuleStore(db).All().Where(r => ProvidersOf(r).All(providerIds.Contains)).ToList(),

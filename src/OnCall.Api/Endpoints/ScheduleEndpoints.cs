@@ -49,11 +49,8 @@ public static class ScheduleEndpoints
             return TypedResults.NoContent();
         }).WithName("SetSlotPinned");
 
-        group.MapPost("/{id:int}/publish", (int id, ScheduleStore s, ScheduleService svc) =>
-        {
-            s.Publish(id);
-            return TypedResults.Ok(svc.Detail(id));
-        }).WithName("PublishSchedule");
+        group.MapPost("/{id:int}/publish", (int id, ScheduleService svc) => TypedResults.Ok(svc.Publish(id)))
+            .WithName("PublishSchedule");
         group.MapPost("/{id:int}/history", (int id, ReasonInput input, ScheduleStore s, ScheduleService svc, TimeProvider time,
             ClaimsPrincipal user) =>
         {

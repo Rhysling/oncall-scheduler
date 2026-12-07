@@ -6,7 +6,7 @@
   },
   "servers": [
     {
-      "url": "http://localhost:5399"
+      "url": "http://localhost:5293"
     }
   ],
   "paths": {
@@ -2898,7 +2898,9 @@
           "schedule",
           "slots",
           "evaluation",
-          "missingDays"
+          "missingDays",
+          "earlierDrafts",
+          "resolveReason"
         ],
         "type": "object",
         "properties": {
@@ -2926,6 +2928,18 @@
             "items": {
               "$ref": "#/components/schemas/FacilityDay"
             }
+          },
+          "earlierDrafts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScheduleRow"
+            }
+          },
+          "resolveReason": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },

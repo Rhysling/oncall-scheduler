@@ -464,6 +464,44 @@ public class HistoryScheduleTests
     }
 
     [Fact]
+    public void Earlier_months_are_solved_from_the_schedule_of_record_or_else_the_latest_draft()
+    {
+        var (t, a, b, f, _) = Seed();
+        using var _t = t;
+        Assert.Empty(t.Schedules.EmptyMonthsBefore(2026, 3)); // no schedules at all
+        t.Schedules.ImportHistory([new Assignment(f, Jan10, a)]);
+        t.Schedules.CreateDraft(2026, 2, [new Assignment(f, new(2026, 2, 1), a)]);
+        var latest = t.Schedules.CreateDraft(2026, 2, [new Assignment(f, new(2026, 2, 1), b)]);
+        Assert.Equal(["2026-03"], t.Schedules.EmptyMonthsBefore(2026, 4)); // a draft is enough; March has nothing
+
+        Assert.Equal([latest], t.Schedules.DraftsUsedBefore(2026, 3).Select(s => s.Id));
+        Assert.Equal([a, b], t.Coverage.CoverageForSolving(new(2026, 1, 1), new(2026, 2, 28)).Select(x => x.ProviderId));
+
+        // Once February has a schedule of record, its drafts are no longer used.
+        var published = t.Schedules.CreateDraft(2026, 2, [new Assignment(f, new(2026, 2, 1), a)]);
+        t.Schedules.Publish(published);
+        t.Schedules.CreateDraft(2026, 2, [new Assignment(f, new(2026, 2, 1), b)]);
+        Assert.Empty(t.Schedules.DraftsUsedBefore(2026, 3));
+        Assert.Equal([a, a], t.Coverage.CoverageForSolving(new(2026, 1, 1), new(2026, 2, 28)).Select(x => x.ProviderId));
+    }
+
+    [Fact]
+    public void Publishing_with_a_history_basis_needs_the_draft_solved_against_the_same_history()
+    {
+        var (t, _, _, _, _) = Seed();
+        using var _t = t;
+        var current = t.Schedules.CreateDraft(2026, 1, [], historyBasis: "B2");
+        var stale = t.Schedules.CreateDraft(2026, 1, [], historyBasis: "B1");
+        var unknown = t.Schedules.CreateDraft(2026, 1, []);
+
+        Assert.Contains("changed since this draft was solved", Assert.Throws<InvalidOperationException>(() => t.Schedules.Publish(stale, "B2")).Message);
+        Assert.Contains("doesn't record the history", Assert.Throws<InvalidOperationException>(() => t.Schedules.Publish(unknown, "B2")).Message);
+        Assert.Equal("B1", t.Schedules.HistoryBasisOf(t.Schedules.CopyAsDraft(stale))); // a copy keeps the basis
+        t.Schedules.Publish(current, "B2");
+        Assert.Equal(ScheduleStatus.Published, t.Schedules.Get(current)!.Schedule.Status);
+    }
+
+    [Fact]
     public void Moving_to_history_needs_every_earlier_month_in_history()
     {
         var (t, _, _, _, _) = Seed();

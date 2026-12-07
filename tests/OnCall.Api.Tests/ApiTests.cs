@@ -377,6 +377,50 @@ public class ScheduleWorkflowTests
     }
 
     [Fact]
+    public async Task A_later_month_is_solved_against_earlier_drafts_and_must_be_resolved_when_they_change()
+    {
+        using var factory = new ApiFactory();
+        var (client, p, _) = await Seeded(factory);
+        async Task<ScheduleDetailDto> Get(int id) => await (await client.GetAsync($"/api/schedules/{id}")).Read<ScheduleDetailDto>();
+        async Task<ScheduleDetailDto> Generate(int month)
+        {
+            var outcome = await (await client.Post("/api/schedules/generate", new GenerateRequest(2027, month, 5))).Read<SolveOutcomeDto>();
+            return await Get(outcome.ScheduleId!.Value);
+        }
+
+        var jan = await Generate(1);
+        Assert.Empty(jan.EarlierDrafts);
+        Assert.Null(jan.ResolveReason);
+
+        // March can't be generated while February has no schedule at all.
+        var refused = await client.Post("/api/schedules/generate", new GenerateRequest(2027, 3, 5));
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        Assert.Contains("2027-02 has none", await refused.Content.ReadAsStringAsync());
+
+        // February is solved against January's draft, and is up to date.
+        var feb = await Generate(2);
+        Assert.Equal([jan.Schedule.Id], feb.EarlierDrafts.Select(d => d.Id));
+        Assert.Null(feb.ResolveReason);
+
+        // Editing January's draft puts February out of date; it can't be published (nor can it while January isn't).
+        var jan31 = new DateOnly(2027, 1, 31);
+        var slot = jan.Slots.First(s => s.Date == jan31);
+        await client.Put($"/api/schedules/{jan.Schedule.Id}/slots/{slot.FacilityId}/{jan31:yyyy-MM-dd}",
+            new SlotInput(p.First(x => jan.Slots.Where(s => s.Date == jan31).All(s => s.ProviderId != x)), null));
+        feb = await Get(feb.Schedule.Id);
+        Assert.Contains("Re-solve", feb.ResolveReason);
+
+        // Re-solved, it is up to date again; publishing the January draft it used changes nothing.
+        var resolved = await (await client.Post($"/api/schedules/{feb.Schedule.Id}/resolve", new ResolveRequest(5))).Read<SolveOutcomeDto>();
+        Assert.Null((await Get(resolved.ScheduleId!.Value)).ResolveReason);
+        await (await client.PostAsync($"/api/schedules/{jan.Schedule.Id}/publish", null)).Read<ScheduleDetailDto>();
+        Assert.Empty((await Get(resolved.ScheduleId!.Value)).EarlierDrafts);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsync($"/api/schedules/{feb.Schedule.Id}/publish", null)).StatusCode);
+        var published = await (await client.PostAsync($"/api/schedules/{resolved.ScheduleId}/publish", null)).Read<ScheduleDetailDto>();
+        Assert.Equal(ScheduleStatus.Published, published.Schedule.Status);
+    }
+
+    [Fact]
     public async Task Impossible_month_returns_conflicts_and_no_draft()
     {
         using var factory = new ApiFactory();
