@@ -12,7 +12,6 @@
 		{ href: '/providers', label: 'Providers' },
 		{ href: '/facilities', label: 'Facilities' },
 		{ href: '/holidays', label: 'Holidays' },
-		{ href: '/history', label: 'History' },
 		{ href: '/preferences/dates', label: 'Preferences', section: '/preferences' },
 		{ href: '/rules', label: 'Rules' },
 		{ href: '/settings', label: 'Settings' },
