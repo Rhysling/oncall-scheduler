@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { invalidate } from '$app/navigation';
 	import { api, call, messageOf, type Holiday } from '#lib/api/client.ts';
-	import { dayLabel, shortDate, weekday } from '#lib/dates.ts';
+	import { dayOfWeekLabel, shortDate, weekday } from '#lib/dates.ts';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -67,7 +67,7 @@
 	<tbody>
 		{#each data.holidays as h (h.date)}
 			<tr>
-				<td>{dayLabel(h.date)}, {shortDate(h.date)}</td>
+				<td>{dayOfWeekLabel(h.date)}, {shortDate(h.date)}</td>
 				<td>{h.name}</td>
 				<td><button class="danger" onclick={() => remove(h)} disabled={busy}>Remove</button></td>
 			</tr>

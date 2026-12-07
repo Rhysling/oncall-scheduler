@@ -82,6 +82,11 @@ export function dayLabel(iso: string): string {
 	return `${WEEKDAYS[weekday(iso)]} ${parts(iso)[2]}`;
 }
 
+/** "Fri". */
+export function dayOfWeekLabel(iso: string): string {
+	return `${WEEKDAYS[weekday(iso)]}`;
+}
+
 /** "Feb 5, 2027". */
 export function shortDate(iso: string): string {
 	const [y, m, d] = parts(iso);
