@@ -15,6 +15,7 @@
 		{ href: '/preferences/dates', label: 'Preferences', section: '/preferences' },
 		{ href: '/rules', label: 'Rules' },
 		{ href: '/settings', label: 'Settings' },
+		{ href: '/db', label: 'Db' },
 		{ href: '/users', label: 'Users' }
 	];
 

@@ -19,6 +19,7 @@ export type AuditEntry = Schemas['AssignmentChangeRow'];
 export type User = Schemas['UserRow'];
 export type UserRole = Schemas['UserRole'];
 export type CurrentUser = Schemas['CurrentUser'];
+export type Snapshot = Schemas['SnapshotRow'];
 
 /** A failed API call, with the message from the API's ProblemDetails where there is one. */
 export class ApiError extends Error {

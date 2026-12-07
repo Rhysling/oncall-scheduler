@@ -40,6 +40,30 @@ public sealed class UserStore(Db db)
         return s.Scalar<long>("SELECT COUNT(*) FROM app_user") > 0;
     }
 
+    /// <summary>
+    /// Copies the users of an oncall.db from before migration 0010 (which drops its app_user) into this store's
+    /// admin.db, keeping ids, password hashes and security stamps, so sessions carry on. Does nothing once this
+    /// store has users, or when the other database has no app_user. Returns the number copied.
+    /// </summary>
+    public int CopyUsersFrom(Db oncallDb)
+    {
+        if (Any()) return 0;
+        using var from = oncallDb.Open();
+        if (from.Scalar<long>("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'app_user'") == 0) return 0;
+        const string all = Columns + ", password_hash, security_stamp";
+        var rows = from.Query($"SELECT {all} FROM app_user", r => Enumerable.Range(0, r.FieldCount).Select(r.GetValue).ToArray());
+        if (rows.Count == 0) return 0;
+
+        using var s = db.Open();
+        s.Begin();
+        var names = all.Split(", ");
+        var sql = $"INSERT INTO app_user ({all}) VALUES ({string.Join(", ", names.Select(n => "$" + n))})";
+        foreach (var row in rows)
+            s.Execute(sql, names.Select((n, i) => ("$" + n, (object?)row[i])).ToArray());
+        s.Commit();
+        return rows.Count;
+    }
+
     /// <summary>Adds a user with a password hash (the caller hashes; see <see cref="RequirePassword"/>).</summary>
     public int Add(UserInput input, string passwordHash)
     {

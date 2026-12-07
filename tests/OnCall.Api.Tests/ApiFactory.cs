@@ -20,6 +20,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
     public static readonly DateOnly Today = new(2027, 2, 15);
 
     public string DbPath { get; } = Path.Combine(Path.GetTempPath(), $"oncall-api-test-{Guid.NewGuid():N}.db");
+    public string AdminDbPath => Path.ChangeExtension(DbPath, ".admin.db");
 
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { Converters = { new JsonStringEnumConverter() } };
 
@@ -27,6 +28,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
     {
         builder.UseEnvironment("Development");
         builder.UseSetting("Database:Path", DbPath);
+        builder.UseSetting("Database:AdminPath", AdminDbPath);
         builder.ConfigureTestServices(s => s.AddSingleton<TimeProvider>(new FixedTime(Today)));
     }
 
@@ -49,8 +51,9 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
     {
         base.Dispose(disposing);
         SqliteConnection.ClearAllPools();
-        foreach (var suffix in new[] { "", "-wal", "-shm" })
-            if (File.Exists(DbPath + suffix)) File.Delete(DbPath + suffix);
+        foreach (var file in new[] { DbPath, AdminDbPath })
+            foreach (var suffix in new[] { "", "-wal", "-shm" })
+                if (File.Exists(file + suffix)) File.Delete(file + suffix);
     }
 }
 

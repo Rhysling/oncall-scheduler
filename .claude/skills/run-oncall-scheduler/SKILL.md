@@ -30,7 +30,7 @@ npm install --prefix .claude/skills/run-oncall-scheduler   # Playwright for the 
 RUN=$(cygpath -m "$TEMP")/oncall-run && rm -rf "$RUN" && mkdir -p "$RUN"
 ```
 
-2. API, in the background (Bash tool `run_in_background: true`). `Database__Path` keeps your real
+2. API, in the background (Bash tool `run_in_background: true`). `Database__Path` (with admin.db created beside it) keeps your real
    `src/OnCall.Api/data/oncall.db` untouched; Development with no password hash means login admin / admin.
 
 ```bash

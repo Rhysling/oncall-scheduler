@@ -10,6 +10,7 @@ primary_region = "ord"
   # Fly's proxy terminates TLS; trust its X-Forwarded-Proto so the auth cookie is marked Secure.
   ASPNETCORE_FORWARDEDHEADERS_ENABLED = "true"
   Database__Path = "/data/oncall.db"
+  Database__AdminPath = "/data/admin.db"
   DataProtection__KeysPath = "/data/keys"
 
 [mounts]

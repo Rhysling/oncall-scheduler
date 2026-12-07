@@ -82,4 +82,46 @@ public class UserStoreTests
         Assert.Throws<ArgumentException>(() => UserStore.RequirePassword(null));
         UserStore.RequirePassword("long enough");
     }
+
+    [Fact]
+    public void Users_from_an_older_oncall_db_are_copied_to_admin_db_once_and_migration_0010_drops_them()
+    {
+        using var t = new TestDb(migrate: false);
+        Migrator.Migrate(t.AdminDb, MigrationSet.Admin);
+        using (var s = t.Db.Open())
+        {
+            s.Execute("CREATE TABLE schema_version (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)");
+            foreach (var m in Migrator.All().Where(m => m.Version <= 9))
+            {
+                s.Execute(m.Sql);
+                s.Execute("INSERT INTO schema_version VALUES ($v, $n, '2026-12-01T00:00:00Z')", ("$v", m.Version), ("$n", m.Name));
+            }
+            s.Execute("""
+                INSERT INTO app_user (id, username, name, email, role, active, password_hash, security_stamp, created_at)
+                VALUES (3, 'ann', 'Ann', 'ann@example.com', 'Admin', 1, 'hash-a', 'stamp-a', '2026-12-01T00:00:00.000Z'),
+                       (7, 'bob', 'Bob', NULL, 'Provider', 0, 'hash-b', 'stamp-b', '2026-12-02T00:00:00.000Z')
+                """);
+        }
+
+        Assert.Equal(2, t.Users.CopyUsersFrom(t.Db));
+        Assert.Equal(0, t.Users.CopyUsersFrom(t.Db)); // only into an admin.db without users
+
+        var ann = t.Users.CredentialsById(3)!;
+        Assert.Equal(("ann", "hash-a", "stamp-a", true), (ann.Username, ann.PasswordHash, ann.SecurityStamp, ann.Active));
+        var bob = t.Users.User(7);
+        Assert.Equal((UserRole.Provider, false, "2026-12-02T00:00:00.000Z"), (bob.Role, bob.Active, bob.CreatedAt));
+
+        Assert.Equal([10], Migrator.Migrate(t.Db));
+        using var check = t.Db.Open();
+        Assert.Equal(0, check.Scalar<long>("SELECT COUNT(*) FROM sqlite_master WHERE name = 'app_user'"));
+        Assert.Equal(0, t.Users.CopyUsersFrom(t.Db));
+    }
+
+    [Fact]
+    public void Nothing_to_copy_from_a_new_oncall_db()
+    {
+        using var t = new TestDb();
+        Assert.Equal(0, t.Users.CopyUsersFrom(t.Db));
+        Assert.False(t.Users.Any());
+    }
 }

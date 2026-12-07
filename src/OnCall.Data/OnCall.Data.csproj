@@ -11,6 +11,8 @@
   <ItemGroup>
     <!-- Numbered migration scripts, applied in order by Migrator. -->
     <EmbeddedResource Include="Migrations\*.sql" />
+    <!-- The same for admin.db (users and snapshots). -->
+    <EmbeddedResource Include="AdminMigrations\*.sql" />
   </ItemGroup>
 
   <PropertyGroup>

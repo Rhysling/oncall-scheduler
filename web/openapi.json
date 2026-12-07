@@ -1839,6 +1839,234 @@
           }
         }
       }
+    },
+    "/api/db": {
+      "get": {
+        "tags": [
+          "Db"
+        ],
+        "operationId": "GetDbInfo",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DbInfo"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/db/snapshots": {
+      "get": {
+        "tags": [
+          "Db"
+        ],
+        "operationId": "ListSnapshots",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SnapshotRow"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Db"
+        ],
+        "operationId": "TakeSnapshot",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewSnapshotInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SnapshotRow"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/db/snapshots/upload": {
+      "post": {
+        "tags": [
+          "Db"
+        ],
+        "operationId": "UploadSnapshot",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "required": [
+                  "file",
+                  "note"
+                ],
+                "type": "object",
+                "allOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "file": {
+                        "$ref": "#/components/schemas/IFormFile"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "note": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SnapshotRow"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/db/snapshots/{id}/file": {
+      "get": {
+        "tags": [
+          "Db"
+        ],
+        "operationId": "DownloadSnapshot",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/db/snapshots/{id}": {
+      "delete": {
+        "tags": [
+          "Db"
+        ],
+        "operationId": "DeleteSnapshot",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          }
+        }
+      }
+    },
+    "/api/db/snapshots/{id}/restore": {
+      "post": {
+        "tags": [
+          "Db"
+        ],
+        "operationId": "RestoreSnapshot",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestoreResult"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/db/files/oncall.db": {
+      "get": {
+        "tags": [
+          "Db"
+        ],
+        "operationId": "DownloadOnCallDb",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/db/files/admin.db": {
+      "get": {
+        "tags": [
+          "Db"
+        ],
+        "operationId": "DownloadAdminDb",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2211,6 +2439,28 @@
           "Saturday"
         ]
       },
+      "DbInfo": {
+        "required": [
+          "onCallSize",
+          "adminSize",
+          "onCallVersion"
+        ],
+        "type": "object",
+        "properties": {
+          "onCallSize": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "adminSize": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "onCallVersion": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
       "EvaluationDto": {
         "required": [
           "totalCost",
@@ -2490,6 +2740,10 @@
           }
         }
       },
+      "IFormFile": {
+        "type": "string",
+        "format": "binary"
+      },
       "ImportMonthDto": {
         "required": [
           "year",
@@ -2619,6 +2873,17 @@
               "null",
               "string"
             ]
+          }
+        }
+      },
+      "NewSnapshotInput": {
+        "required": [
+          "note"
+        ],
+        "type": "object",
+        "properties": {
+          "note": {
+            "type": "string"
           }
         }
       },
@@ -2769,6 +3034,23 @@
               "number"
             ],
             "format": "double"
+          }
+        }
+      },
+      "RestoreResult": {
+        "required": [
+          "restoredId",
+          "autoSnapshotId"
+        ],
+        "type": "object",
+        "properties": {
+          "restoredId": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "autoSnapshotId": {
+            "type": "integer",
+            "format": "int32"
           }
         }
       },
@@ -3120,6 +3402,31 @@
           }
         }
       },
+      "SnapshotRow": {
+        "required": [
+          "id",
+          "taken",
+          "note",
+          "size"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "taken": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "SolveOutcomeDto": {
         "required": [
           "runId",
@@ -3382,6 +3689,9 @@
     },
     {
       "name": "Coverage"
+    },
+    {
+      "name": "Db"
     },
     {
       "name": "Facilities"
