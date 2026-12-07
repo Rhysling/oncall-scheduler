@@ -14,6 +14,9 @@ public sealed record Weekend(DateOnly Friday)
 /// <summary>Consecutive weekend days at one facility whose providers should match.</summary>
 public sealed record HandoffPair(int FacilityId, Weekend Weekend, DateOnly From, DateOnly To);
 
+/// <summary>A whole weekend at one facility; the same provider on Friday and Sunday but not Saturday is penalized.</summary>
+public sealed record SplitTriple(int FacilityId, Weekend Weekend);
+
 /// <summary>Two consecutive weekends; a provider working any day of both is penalized.</summary>
 public sealed record BackToBackPair(Weekend First, Weekend Second);
 
@@ -51,6 +54,23 @@ public static class WeekendRules
             pairs.Add(new HandoffPair(f.Id, w, a, b));
         }
         return pairs;
+    }
+
+    /// <summary>
+    /// Weekends whose three days are all known and need coverage at the facility, with at least one day in this
+    /// month and a history record for each earlier day.
+    /// </summary>
+    public static IReadOnlyList<SplitTriple> SplitTriples(ScheduleProblem problem)
+    {
+        var triples = new List<SplitTriple>();
+        foreach (var w in WeekendsAround(problem).Where(w => w.Days.Any(problem.IsInMonth)))
+        foreach (var f in problem.Facilities.Where(f => !problem.IsLinked(f.Id))) // a linked facility follows its host
+        {
+            if (!w.Days.All(d => problem.IsKnownDay(d) && problem.RequiresCoverage(f.Id, d))) continue;
+            if (w.Days.Any(d => !problem.IsInMonth(d) && problem.HistoryProviderAt(f.Id, d) is null)) continue;
+            triples.Add(new SplitTriple(f.Id, w));
+        }
+        return triples;
     }
 
     public static IReadOnlyList<BackToBackPair> BackToBackPairs(ScheduleProblem problem)

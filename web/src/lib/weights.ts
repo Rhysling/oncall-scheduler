@@ -87,6 +87,13 @@ export const WEIGHT_GROUPS: WeightGroup[] = [
 				label: 'Back-to-back weekends',
 				unit: 'per pair',
 				example: (w) => `Working two weekends in a row costs ${pts(w)} each time.`
+			},
+			{
+				key: 'splitWeekend',
+				label: 'Split weekends',
+				unit: 'per split weekend',
+				example: (w) =>
+					`The same provider on Friday and Sunday at a facility with someone else on Saturday costs ${pts(w)}, on top of its two handoffs. When a weekend is shared, this keeps the two days together.`
 			}
 		]
 	},

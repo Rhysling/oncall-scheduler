@@ -12,6 +12,7 @@ public static class Rules
     public const string BalanceHolidayRolling = "BalanceHolidayRolling";
     public const string WeekendHandoff = "WeekendHandoff";
     public const string BackToBackWeekends = "BackToBackWeekends";
+    public const string SplitWeekend = "SplitWeekend";
 
     // Ad hoc (soft or hard, depending on the rule's strength)
     public const string KeepApart = "KeepApart";
@@ -176,6 +177,19 @@ public static class Evaluator
                 if (problem.IsNoBalancing(from.Value) || problem.IsNoBalancing(to.Value)) continue; // NBTPs are exempt
                 costs.Add(new(Rules.WeekendHandoff, to.Value, pair.To, pair.FacilityId, problem.Weights.WeekendHandoff,
                     $"{F(pair.FacilityId)}, weekend of {pair.Weekend.Label}: handoff {pair.From:ddd} → {pair.To:ddd} ({P(from.Value)} → {P(to.Value)})."));
+            }
+        }
+
+        if (problem.Weights.SplitWeekend > 0)
+        {
+            foreach (var t in WeekendRules.SplitTriples(problem))
+            {
+                var (fri, sat, sun) = (CoveredBy(t.FacilityId, t.Weekend.Friday),
+                    CoveredBy(t.FacilityId, t.Weekend.Saturday), CoveredBy(t.FacilityId, t.Weekend.Sunday));
+                if (fri is null || sat is null || sun is null || fri != sun || sat == fri) continue;
+                if (problem.IsNoBalancing(fri.Value) || problem.IsNoBalancing(sat.Value)) continue; // NBTPs are exempt
+                costs.Add(new(Rules.SplitWeekend, fri.Value, t.Weekend.Sunday, t.FacilityId, problem.Weights.SplitWeekend,
+                    $"{F(t.FacilityId)}, weekend of {t.Weekend.Label}: split weekend ({P(fri.Value)} Fri and Sun, {P(sat.Value)} Sat)."));
             }
         }
 

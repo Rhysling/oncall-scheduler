@@ -3332,6 +3332,11 @@
             "type": "integer",
             "format": "int32",
             "default": 10
+          },
+          "splitWeekend": {
+            "type": "integer",
+            "format": "int32",
+            "default": 60
           }
         }
       },

@@ -1160,6 +1160,11 @@ export interface components {
              * @default 10
              */
             adHocRule: number;
+            /**
+             * Format: int32
+             * @default 60
+             */
+            splitWeekend: number;
         };
         SetPasswordInput: {
             password: string;

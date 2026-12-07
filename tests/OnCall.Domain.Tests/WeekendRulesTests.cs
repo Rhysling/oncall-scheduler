@@ -52,6 +52,43 @@ public class WeekendRulesTests
     }
 
     [Fact]
+    public void Same_provider_on_friday_and_sunday_but_not_saturday_is_a_split_weekend()
+    {
+        var p = Problem(2027, 2);
+        var split = Evaluator.Evaluate(p, Schedule(p, new() { [Fri5] = 1, [Fri5.AddDays(1)] = 2, [Fri5.AddDays(2)] = 1 }));
+        var cost = Assert.Single(split.Costs, c => c.Rule == Rules.SplitWeekend);
+        Assert.Equal((1, 60), (cost.ProviderId, cost.Cost));
+
+        // Two days together, the third to someone else: no split, only the one handoff.
+        foreach (var (fri, sat, sun) in new[] { (1, 1, 2), (2, 1, 1) })
+        {
+            var r = Evaluator.Evaluate(p, Schedule(p, new() { [Fri5] = fri, [Fri5.AddDays(1)] = sat, [Fri5.AddDays(2)] = sun }));
+            Assert.Equal(0, Cost(r, Rules.SplitWeekend));
+            Assert.Equal(20, Cost(r, Rules.WeekendHandoff));
+        }
+
+        // Three different providers: two handoffs, not a split.
+        var three = Evaluator.Evaluate(p, Schedule(p, new() { [Fri5] = 1, [Fri5.AddDays(1)] = 2, [Fri5.AddDays(2)] = 3 }));
+        Assert.Equal(0, Cost(three, Rules.SplitWeekend));
+    }
+
+    [Fact]
+    public void Split_weekend_counts_a_friday_from_history()
+    {
+        var p = Problem(2027, 5, history: [new Assignment(10, new DateOnly(2027, 4, 30), 1)]);
+        var r = Evaluator.Evaluate(p, Schedule(p, new() { [new DateOnly(2027, 5, 1)] = 2, [new DateOnly(2027, 5, 2)] = 1 }));
+        Assert.Equal(60, Cost(r, Rules.SplitWeekend));
+    }
+
+    [Fact]
+    public void Closed_day_breaks_no_split_weekend()
+    {
+        var p = Problem(2027, 2, noCoverage: new HashSet<(int, DateOnly)> { (10, Fri5.AddDays(1)) });
+        var r = Evaluator.Evaluate(p, Schedule(p, new() { [Fri5] = 1, [Fri5.AddDays(2)] = 1 }));
+        Assert.Equal(0, Cost(r, Rules.SplitWeekend));
+    }
+
+    [Fact]
     public void Closed_day_breaks_no_handoff()
     {
         var sunday = Fri5.AddDays(2);

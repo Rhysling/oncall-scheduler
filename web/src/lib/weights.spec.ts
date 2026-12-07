@@ -10,7 +10,8 @@ const defaults: Weights = {
 	balanceHolidayRolling: 3,
 	weekendHandoff: 20,
 	backToBackWeekends: 40,
-	adHocRule: 10
+	adHocRule: 10,
+	splitWeekend: 60
 };
 
 describe('weights', () => {

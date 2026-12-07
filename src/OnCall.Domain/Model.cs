@@ -118,7 +118,9 @@ public static class CalendarRules
 /// Objective weights. Integers, because CP-SAT needs integer coefficients.
 /// Preference weights are per preference level. Balance weights are per tenth of a day of deviation from a
 /// provider's fair share (so 4 means 40 per whole day), applied to the sum of all deviations plus the largest one (among providers active that month).
-/// Weekend weights are per handoff (provider change at a facility Fri→Sat or Sat→Sun) and per back-to-back pair.
+/// Weekend weights are per handoff (provider change at a facility Fri→Sat or Sat→Sun), per back-to-back pair, and
+/// per split weekend (one provider on Friday and Sunday at a facility, someone else on Saturday; this comes on top
+/// of its two handoffs, so a 2+1 weekend keeps the pair of days together).
 /// AdHocRule is per strength level per occurrence of a soft ad hoc rule (Mild = 1×, Strong = 2×).
 /// A weight of 0 switches the rule off.
 /// </summary>
@@ -131,7 +133,8 @@ public sealed record ScoringWeights(
     int BalanceHolidayRolling = 3,
     int WeekendHandoff = 20,
     int BackToBackWeekends = 40,
-    int AdHocRule = 10)
+    int AdHocRule = 10,
+    int SplitWeekend = 60)
 {
     public static ScoringWeights Default { get; } = new();
 }

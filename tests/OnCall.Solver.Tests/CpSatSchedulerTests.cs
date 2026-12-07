@@ -222,6 +222,42 @@ public class CpSatSchedulerTests
         Assert.Equal(result.ObjectiveValue, Evaluator.Evaluate(problem, result.Assignments).TotalCost);
     }
 
+    /// <summary>
+    /// Alpha must work Friday, Bravo must work Saturday, and Alpha strongly prefers Sunday (22 points if missed).
+    /// Without the split-weekend rule, A-B-A (two handoffs, 40) beats A-B-B (one handoff + missed preference, 42);
+    /// with it, the split costs 60 more, so Sunday goes to Bravo.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Keeps_the_two_days_of_a_shared_weekend_together(bool fridayInHistory)
+    {
+        var (fri, sat, sun) = fridayInHistory
+            ? (new DateOnly(2027, 4, 30), new DateOnly(2027, 5, 1), new DateOnly(2027, 5, 2)) // May 2027 starts on a Saturday
+            : (new DateOnly(2027, 2, 5), new DateOnly(2027, 2, 6), new DateOnly(2027, 2, 7));
+        var datePrefs = new Dictionary<(int, DateOnly), int>
+        {
+            [(2, sat)] = DatePreference.Must,
+            [(1, sun)] = DatePreference.PreferStrongly,
+        };
+        if (!fridayInHistory) datePrefs[(1, fri)] = DatePreference.Must;
+        var problem = new ScheduleProblem
+        {
+            Year = sat.Year, Month = sat.Month,
+            Providers = [new(1, "Alpha", "ALP"), new(2, "Bravo", "BRA")],
+            Facilities = [new(10, "North", "NOR")],
+            History = fridayInHistory ? [new Assignment(10, fri, 1)] : [],
+            DatePreferences = datePrefs,
+            Weights = WeekendOnly with { DatePreference = 11, BackToBackWeekends = 0 },
+        };
+        var result = CpSatScheduler.Solve(problem, Options);
+        Assert.Equal(SolveStatus.Optimal, result.Status);
+        Assert.Contains(new Assignment(10, sun, 2), result.Assignments);
+        var eval = Evaluator.Evaluate(problem, result.Assignments);
+        Assert.Empty(eval.Violations);
+        Assert.Equal(result.ObjectiveValue, eval.TotalCost);
+    }
+
     [Fact]
     public void Rejects_invalid_input_without_solving()
     {

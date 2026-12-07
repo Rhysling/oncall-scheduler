@@ -10,6 +10,7 @@ const LABELS: Record<string, string> = {
 	BalanceHolidayRolling: 'Fair share of holidays, 12 months',
 	WeekendHandoff: 'Weekend handoffs between providers',
 	BackToBackWeekends: 'Back-to-back weekends',
+	SplitWeekend: 'Split weekends (Fri and Sun apart)',
 	KeepApart: 'Custom: keep apart',
 	Requires: 'Custom: works only with',
 	ConsecutiveDays: 'Custom: consecutive days',

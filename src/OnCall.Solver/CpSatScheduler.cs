@@ -301,6 +301,45 @@ public static partial class CpSatScheduler
             }
         }
 
+        // Split weekend: w · Σ_p (covers(p, Fri) ∧ ¬covers(p, Sat) ∧ covers(p, Sun)).
+        var splitWeight = problem.Weights.SplitWeekend;
+        if (splitWeight > 0)
+        {
+            // covers(p, f, d): a constant for a history day or a provider with no variable, else the variable.
+            (bool Constant, ILiteral? Literal) Covers(int providerId, int facilityId, DateOnly d) =>
+                !problem.IsInMonth(d) ? (problem.HistoryProviderAt(facilityId, d) == providerId, null)
+                : x.TryGetValue((providerId, facilityId, d), out var v) ? (false, v)
+                : (false, null);
+
+            foreach (var t in WeekendRules.SplitTriples(problem))
+            {
+                if (t.Weekend.Days.Any(d => CoveredByNoBalancing(t.FacilityId, d))) continue;
+                foreach (var p in problem.Providers)
+                {
+                    var (fri, sat, sun) = (Covers(p.Id, t.FacilityId, t.Weekend.Friday),
+                        Covers(p.Id, t.FacilityId, t.Weekend.Saturday), Covers(p.Id, t.FacilityId, t.Weekend.Sunday));
+                    // Each condition is true, false, or a literal; the term is their exact AND.
+                    var conditions = new List<ILiteral>();
+                    var impossible = false;
+                    void Need((bool Constant, ILiteral? Literal) c, bool negate)
+                    {
+                        if (c.Literal is { } lit) conditions.Add(negate ? lit.Not() : lit);
+                        else if (c.Constant == negate) impossible = true;
+                    }
+                    Need(fri, false);
+                    Need(sat, true);
+                    Need(sun, false);
+                    if (impossible) continue;
+                    if (conditions.Count == 0) { objective.Add(splitWeight); continue; }
+                    if (conditions.Count == 1) { objective.AddTerm(conditions[0], splitWeight); continue; }
+                    var y = model.NewBoolVar($"split_p{p.Id}_f{t.FacilityId}_{t.Weekend.Friday:yyyyMMdd}");
+                    foreach (var c in conditions) model.AddImplication(y, c);
+                    model.AddBoolOr([y, .. conditions.Select(c => c.Not())]);
+                    objective.AddTerm(y, splitWeight);
+                }
+            }
+        }
+
         // Back-to-back: w · (worked(p, w1) ∧ worked(p, w2)).
         var backToBackWeight = problem.Weights.BackToBackWeekends;
         if (backToBackWeight > 0)
