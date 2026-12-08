@@ -98,10 +98,11 @@ public sealed class ScheduleStore(Db db)
         return new ScheduleDetail(row, slots);
     }
 
+    /// <summary>Schedules, optionally for one year or month, newest first.</summary>
     public List<ScheduleRow> List(int? year = null, int? month = null)
     {
         using var s = db.Open();
-        return s.Query(SelectSchedule + " WHERE ($y IS NULL OR year = $y) AND ($m IS NULL OR month = $m) ORDER BY year, month, id",
+        return s.Query(SelectSchedule + " WHERE ($y IS NULL OR year = $y) AND ($m IS NULL OR month = $m) ORDER BY created_at DESC, id DESC",
             MapSchedule, ("$y", year), ("$m", month));
     }
 

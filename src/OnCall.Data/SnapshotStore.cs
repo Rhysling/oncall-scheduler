@@ -17,10 +17,11 @@ public sealed class SnapshotStore(Db oncallDb, Db adminDb)
     /// <summary>One snapshot operation at a time (taking, adding, deleting, restoring).</summary>
     private readonly Lock gate = new();
 
+    /// <summary>All snapshots, newest first.</summary>
     public List<SnapshotRow> Snapshots()
     {
         using var s = adminDb.Open();
-        return s.Query("SELECT id, taken, note, length(filedata) AS size FROM snapshot ORDER BY id DESC", Map);
+        return s.Query("SELECT id, taken, note, length(filedata) AS size FROM snapshot ORDER BY taken DESC, id DESC", Map);
     }
 
     public SnapshotRow Snapshot(int id)
