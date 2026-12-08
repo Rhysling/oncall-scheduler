@@ -2,6 +2,7 @@
 	import { goto, invalidate } from '$app/navigation';
 	import { api, call, messageOf, type ScheduleDetail, type SolveOutcome } from '#lib/api/client.ts';
 	import SolveOutcomeView from '#lib/components/SolveOutcomeView.svelte';
+	import { phone } from '#lib/viewport.ts';
 	import { ruleLabel } from '#lib/rules.ts';
 	import {
 		dayLabel,
@@ -44,6 +45,8 @@
 	let outcome = $state<SolveOutcome | null>(null);
 	let renaming = $state(false);
 	let newName = $state('');
+	/** The cell whose cost lines are shown (facilityId|date): a tap target for touch screens without tooltips. */
+	let openCost = $state<string | null>(null);
 
 	const days = $derived(monthDays(ym.year, ym.month));
 	const providerName = $derived(new Map(data.providers.map((p) => [p.id, p.name])));
@@ -71,6 +74,20 @@
 			return 'Not open';
 		const key = `${facilityId}|${date}`;
 		return closures.has(key) ? (closures.get(key) ?? 'Closed') : null;
+	}
+
+	/** A cell's look: closed (no coverage needed), empty (needs a provider), missing (history gap). */
+	function slotClass(facilityId: number, date: string): string {
+		const key = `${facilityId}|${date}`;
+		const filled = slots.has(key);
+		const closed = closedReason(facilityId, date) != null;
+		return [
+			closed && !filled ? 'closed' : '',
+			!closed && !filled ? 'empty' : '',
+			missing.has(key) ? 'missing' : ''
+		]
+			.filter(Boolean)
+			.join(' ');
 	}
 
 	const facilityById = $derived(new Map(data.facilities.map((f) => [f.id, f])));
@@ -391,128 +408,154 @@
 	</p>
 {/if}
 
-<div class="layout">
-	<div class="grid-wrap">
-		{#key gridVersion}
-			<table class="grid">
-				<thead>
-					<tr>
-						<th>Day</th>
-						{#each facilities as f (f.id)}<th>
-								{f.name} <span class="code">{f.code}</span>
-							</th>{/each}
-					</tr>
-				</thead>
-				<tbody>
-					{#each days as date (date)}
-						<tr class:weekend={isWeekend(date)} class:holiday={holidays.has(date)}>
-							<th scope="row" class="day">
-								{dayLabel(date)}
-								{#if holidays.has(date)}<div class="small holiday-name">
-										{holidays.get(date)}
-									</div>{/if}
-							</th>
-							{#each facilities as f (f.id)}
-								{@const closed = closedReason(f.id, date)}
-								{@const slot = slots.get(`${f.id}|${date}`)}
-								{@const cost = cellCosts.get(`${f.id}|${date}`)}
-								{@const host =
-									f.coveredWithId == null ? undefined : facilityById.get(f.coveredWithId)}
-								{@const withHost = hostProvider(f.id, date)}
-								<td
-									class:closed={closed && !slot}
-									class:empty={!closed && !slot}
-									class:missing={missing.has(`${f.id}|${date}`)}
-								>
-									{#if closed && !slot}
-										<span class="muted small">{closed}</span>
-									{:else}
-										<div class="cell">
-											<select
-												aria-label="{f.name}, {shortDate(date)}"
-												value={slot?.providerId ?? ''}
-												disabled={busy}
-												onchange={(e) => setProvider(f.id, date, e.currentTarget.value)}
-											>
-												<option value="">— none —</option>
-												{#if host}
-													<!-- Covered with another facility: its provider, or a no-balancing provider alone. -->
-													{#if withHost != null}
-														<option value={withHost}>
-															{providerName.get(withHost)} (with {host.code})
-														</option>
-													{/if}
-													{#each noBalancing as p (p.id)}
-														{#if p.id !== withHost}<option value={p.id}>{p.name} (NB)</option>{/if}
-													{/each}
-													{#if slot && slot.providerId !== withHost && !noBalancing.some((p) => p.id === slot.providerId)}
-														<option value={slot.providerId}>
-															{providerName.get(slot.providerId)}
-														</option>
-													{/if}
-												{:else}
-													{#each data.providers as p (p.id)}
-														{@const elsewhere = workingAt.get(`${p.id}|${date}`)}
-														<option value={p.id}>
-															{p.name}{elsewhere != null && elsewhere !== f.id
-																? ` (at ${data.facilities.find((x) => x.id === elsewhere)?.code})`
-																: ''}
-														</option>
-													{/each}
-												{/if}
-											</select>
-											{#if host && slot && slot.providerId === withHost}
-												<span class="via small muted" title="Covered with {host.name}">
-													via {host.code}
-												</span>
-											{/if}
-											{#if slot && !isHistory}
-												<button
-													class="pin"
-													class:on={slot.pinned}
-													aria-pressed={slot.pinned}
-													title={slot.pinned
-														? 'Pinned: re-solving keeps this. Click to unpin.'
-														: 'Pin: keep this when re-solving'}
-													disabled={busy}
-													onclick={() => togglePin(f.id, date, !slot.pinned)}
-												>
-													{slot.pinned ? 'Pinned' : 'Pin'}
-												</button>
-											{/if}
-											{#if cost && cost.total !== 0}
-												<span
-													class="cost"
-													class:credit={cost.total < 0}
-													title={cost.lines.join('\n')}
-												>
-													{cost.total}
-												</span>
-											{/if}
-										</div>
-										{#if showBackups && slot}
-											<select
-												class="backup"
-												aria-label="Backup for {f.name}, {shortDate(date)}"
-												value={slot.backupProviderId ?? ''}
-												disabled={busy}
-												onchange={(e) => setBackup(f.id, date, e.currentTarget.value)}
-											>
-												<option value="">no backup</option>
-												{#each data.providers as p (p.id)}
-													{#if p.id !== slot.providerId}<option value={p.id}>{p.name}</option>{/if}
-												{/each}
-											</select>
-										{/if}
-									{/if}
-								</td>
-							{/each}
-						</tr>
+{#snippet slotCell(f: (typeof facilities)[number], date: string)}
+	{@const closed = closedReason(f.id, date)}
+	{@const slot = slots.get(`${f.id}|${date}`)}
+	{@const cost = cellCosts.get(`${f.id}|${date}`)}
+	{@const host = f.coveredWithId == null ? undefined : facilityById.get(f.coveredWithId)}
+	{@const withHost = hostProvider(f.id, date)}
+	{#if closed && !slot}
+		<span class="muted small">{closed}</span>
+	{:else}
+		<div class="cell">
+			<select
+				aria-label="{f.name}, {shortDate(date)}"
+				value={slot?.providerId ?? ''}
+				disabled={busy}
+				onchange={(e) => setProvider(f.id, date, e.currentTarget.value)}
+			>
+				<option value="">— none —</option>
+				{#if host}
+					<!-- Covered with another facility: its provider, or a no-balancing provider alone. -->
+					{#if withHost != null}
+						<option value={withHost}>
+							{providerName.get(withHost)} (with {host.code})
+						</option>
+					{/if}
+					{#each noBalancing as p (p.id)}
+						{#if p.id !== withHost}<option value={p.id}>{p.name} (NB)</option>{/if}
 					{/each}
-				</tbody>
-			</table>
+					{#if slot && slot.providerId !== withHost && !noBalancing.some((p) => p.id === slot.providerId)}
+						<option value={slot.providerId}>
+							{providerName.get(slot.providerId)}
+						</option>
+					{/if}
+				{:else}
+					{#each data.providers as p (p.id)}
+						{@const elsewhere = workingAt.get(`${p.id}|${date}`)}
+						<option value={p.id}>
+							{p.name}{elsewhere != null && elsewhere !== f.id
+								? ` (at ${data.facilities.find((x) => x.id === elsewhere)?.code})`
+								: ''}
+						</option>
+					{/each}
+				{/if}
+			</select>
+			{#if host && slot && slot.providerId === withHost}
+				<span class="via small muted" title="Covered with {host.name}">
+					via {host.code}
+				</span>
+			{/if}
+			{#if slot && !isHistory}
+				<button
+					class="pin"
+					class:on={slot.pinned}
+					aria-pressed={slot.pinned}
+					title={slot.pinned
+						? 'Pinned: re-solving keeps this. Click to unpin.'
+						: 'Pin: keep this when re-solving'}
+					disabled={busy}
+					onclick={() => togglePin(f.id, date, !slot.pinned)}
+				>
+					{slot.pinned ? 'Pinned' : 'Pin'}
+				</button>
+			{/if}
+			{#if cost && cost.total !== 0}
+				<button
+					class="cost"
+					class:credit={cost.total < 0}
+					title={cost.lines.join('\n')}
+					aria-expanded={openCost === `${f.id}|${date}`}
+					aria-label="Cost {cost.total}: show why"
+					onclick={() => (openCost = openCost === `${f.id}|${date}` ? null : `${f.id}|${date}`)}
+				>
+					{cost.total}
+				</button>
+			{/if}
+		</div>
+		{#if cost && openCost === `${f.id}|${date}`}
+			<ul class="cost-lines small">
+				{#each cost.lines as line, i (i)}<li>{line}</li>{/each}
+			</ul>
+		{/if}
+		{#if showBackups && slot}
+			<select
+				class="backup"
+				aria-label="Backup for {f.name}, {shortDate(date)}"
+				value={slot.backupProviderId ?? ''}
+				disabled={busy}
+				onchange={(e) => setBackup(f.id, date, e.currentTarget.value)}
+			>
+				<option value="">no backup</option>
+				{#each data.providers as p (p.id)}
+					{#if p.id !== slot.providerId}<option value={p.id}>{p.name}</option>{/if}
+				{/each}
+			</select>
+		{/if}
+	{/if}
+{/snippet}
+
+<div class="layout">
+	{#if phone.current}
+		{#key gridVersion}
+			<ol class="day-cards">
+				{#each days as date (date)}
+					<li class:weekend={isWeekend(date)} class:holiday={holidays.has(date)}>
+						<h3>
+							{dayLabel(date)}
+							{#if holidays.has(date)}<span class="holiday-name">{holidays.get(date)}</span>{/if}
+						</h3>
+						{#each facilities as f (f.id)}
+							<div class="slot {slotClass(f.id, date)}">
+								<span class="code" title={f.name}>{f.code}</span>
+								<div>{@render slotCell(f, date)}</div>
+							</div>
+						{/each}
+					</li>
+				{/each}
+			</ol>
 		{/key}
-	</div>
+	{:else}
+		<div class="grid-wrap">
+			{#key gridVersion}
+				<table class="grid">
+					<thead>
+						<tr>
+							<th>Day</th>
+							{#each facilities as f (f.id)}<th>
+									{f.name} <span class="code">{f.code}</span>
+								</th>{/each}
+						</tr>
+					</thead>
+					<tbody>
+						{#each days as date (date)}
+							<tr class:weekend={isWeekend(date)} class:holiday={holidays.has(date)}>
+								<th scope="row" class="day">
+									{dayLabel(date)}
+									{#if holidays.has(date)}<div class="small holiday-name">
+											{holidays.get(date)}
+										</div>{/if}
+								</th>
+								{#each facilities as f (f.id)}
+									<td class={slotClass(f.id, date)}>{@render slotCell(f, date)}</td>
+								{/each}
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+			{/key}
+		</div>
+	{/if}
 
 	<aside>
 		{#if isHistory}
@@ -629,27 +672,29 @@
 
 {#if data.audit.length > 0}
 	<h2>Audit trail</h2>
-	<table class="small">
-		<thead>
-			<tr><th>When</th><th>By</th><th>Day</th><th>Facility</th><th>Change</th><th>Reason</th></tr>
-		</thead>
-		<tbody>
-			{#each data.audit as a (a.id)}
-				<tr>
-					<td>{new Date(a.changedAt).toLocaleString()}</td>
-					<td>{a.changedBy}</td>
-					<td>{a.date ? shortDate(a.date) : ''}</td>
-					<td>
-						{a.facilityId == null
-							? ''
-							: (data.facilities.find((f) => f.id === a.facilityId)?.name ?? `#${a.facilityId}`)}
-					</td>
-					<td>{auditChange(a)}</td>
-					<td>{a.reason ?? ''}</td>
-				</tr>
-			{/each}
-		</tbody>
-	</table>
+	<div class="table-scroll">
+		<table class="small">
+			<thead>
+				<tr><th>When</th><th>By</th><th>Day</th><th>Facility</th><th>Change</th><th>Reason</th></tr>
+			</thead>
+			<tbody>
+				{#each data.audit as a (a.id)}
+					<tr>
+						<td>{new Date(a.changedAt).toLocaleString()}</td>
+						<td>{a.changedBy}</td>
+						<td>{a.date ? shortDate(a.date) : ''}</td>
+						<td>
+							{a.facilityId == null
+								? ''
+								: (data.facilities.find((f) => f.id === a.facilityId)?.name ?? `#${a.facilityId}`)}
+						</td>
+						<td>{auditChange(a)}</td>
+						<td>{a.reason ?? ''}</td>
+					</tr>
+				{/each}
+			</tbody>
+		</table>
+	</div>
 {/if}
 
 <style>
@@ -682,6 +727,14 @@
 	.grid th,
 	.grid td {
 		padding: 0.25rem 0.4rem;
+	}
+
+	/* The day column stays in view when a narrow window (a tablet) scrolls the grid sideways. */
+	.grid .day,
+	.grid thead th:first-child {
+		position: sticky;
+		left: 0;
+		z-index: 1;
 	}
 
 	.grid .day {
@@ -773,6 +826,83 @@
 		border-radius: 999px;
 		padding: 0 0.4rem;
 		cursor: help;
+	}
+
+	/* The cost badge is a button: tapping it lists the costs (a tooltip can't be read on touch). */
+	button.cost {
+		border: none;
+		min-height: 0;
+		line-height: 1.45;
+		cursor: pointer;
+	}
+
+	.cost-lines {
+		margin: 0.25rem 0 0;
+		padding-left: 1.1rem;
+		color: var(--muted);
+	}
+
+	/* The phone layout: a card per day, a row per facility. */
+	.day-cards {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 0.5rem;
+	}
+
+	.day-cards > li {
+		background: var(--surface);
+		border: 1px solid var(--border);
+		border-radius: var(--radius);
+		padding: 0.4rem 0.5rem;
+	}
+
+	.day-cards > li.weekend {
+		background: var(--weekend);
+	}
+
+	.day-cards > li.holiday {
+		background: var(--holiday);
+	}
+
+	.day-cards h3 {
+		font-size: 1rem;
+		margin: 0 0 0.25rem;
+		display: flex;
+		gap: 0.5rem;
+		align-items: baseline;
+	}
+
+	.day-cards .slot {
+		display: grid;
+		grid-template-columns: 3.25rem minmax(0, 1fr);
+		align-items: center;
+		gap: 0.4rem;
+		padding: 0.2rem 0.25rem;
+		border-radius: var(--radius);
+	}
+
+	.day-cards .slot + .slot {
+		margin-top: 0.15rem;
+	}
+
+	.day-cards .slot.empty {
+		background: var(--danger-soft);
+	}
+
+	.day-cards .slot.missing {
+		box-shadow: inset 0 0 0 2px var(--danger);
+	}
+
+	.day-cards .slot.closed {
+		background: repeating-linear-gradient(-45deg, #f2f3f5, #f2f3f5 6px, #e9ebee 6px, #e9ebee 12px);
+	}
+
+	.day-cards .cell select {
+		flex: 1;
+		min-width: 0;
 	}
 
 	/* A preferred facility earns a credit: shown in green, below 0. */

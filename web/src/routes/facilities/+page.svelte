@@ -176,59 +176,61 @@
 
 {#if error}<p class="error" role="alert">{error}</p>{/if}
 
-<table>
-	<thead>
-		<tr><th>Name</th><th>Code</th><th>Open</th><th>Covered with</th><th>Notes</th><th></th></tr>
-	</thead>
-	<tbody>
-		{#each data.facilities as f (f.id)}
-			{#if editing?.id === f.id}
-				<tr class="editing">
-					<td colspan="6">
-						<form class="row form" onsubmit={save}>
-							<label class="field">Name <input bind:value={editing.name} required /></label>
-							<label class="field">
-								Code <CodeInput bind:value={editing.code} />
-							</label>
-							<label class="field">
-								Opens <input type="date" bind:value={editing.activeFrom} />
-							</label>
-							<label class="field">
-								Closes <input type="date" bind:value={editing.activeTo} />
-							</label>
-							<label class="field">
-								Covered with
-								<select bind:value={editing.coveredWithId}>
-									<option value={null}>—</option>
-									{#each hostChoices(editing.id) as h (h.id)}<option value={h.id}>
-											{h.name}
-										</option>{/each}
-								</select>
-							</label>
-							<label class="field grow">Notes <input bind:value={editing.notes} /></label>
-							<button class="primary" type="submit" disabled={busy}>Save</button>
-							<button type="button" onclick={() => (editing = null)}>Cancel</button>
-						</form>
-					</td>
-				</tr>
+<div class="table-scroll">
+	<table>
+		<thead>
+			<tr><th>Name</th><th>Code</th><th>Open</th><th>Covered with</th><th>Notes</th><th></th></tr>
+		</thead>
+		<tbody>
+			{#each data.facilities as f (f.id)}
+				{#if editing?.id === f.id}
+					<tr class="editing">
+						<td colspan="6">
+							<form class="row form" onsubmit={save}>
+								<label class="field">Name <input bind:value={editing.name} required /></label>
+								<label class="field">
+									Code <CodeInput bind:value={editing.code} />
+								</label>
+								<label class="field">
+									Opens <input type="date" bind:value={editing.activeFrom} />
+								</label>
+								<label class="field">
+									Closes <input type="date" bind:value={editing.activeTo} />
+								</label>
+								<label class="field">
+									Covered with
+									<select bind:value={editing.coveredWithId}>
+										<option value={null}>—</option>
+										{#each hostChoices(editing.id) as h (h.id)}<option value={h.id}>
+												{h.name}
+											</option>{/each}
+									</select>
+								</label>
+								<label class="field grow">Notes <input bind:value={editing.notes} /></label>
+								<button class="primary" type="submit" disabled={busy}>Save</button>
+								<button type="button" onclick={() => (editing = null)}>Cancel</button>
+							</form>
+						</td>
+					</tr>
+				{:else}
+					<tr>
+						<td>{f.name}</td>
+						<td><span class="code">{f.code}</span></td>
+						<td>{activeText(f)}</td>
+						<td>{f.coveredWithId == null ? '' : (facilityName.get(f.coveredWithId) ?? '')}</td>
+						<td class="small">{f.notes ?? ''}</td>
+						<td class="row">
+							<button onclick={() => edit(f)} disabled={busy || editing !== null}>Edit</button>
+							<button class="danger" onclick={() => remove(f)} disabled={busy}>Delete</button>
+						</td>
+					</tr>
+				{/if}
 			{:else}
-				<tr>
-					<td>{f.name}</td>
-					<td><span class="code">{f.code}</span></td>
-					<td>{activeText(f)}</td>
-					<td>{f.coveredWithId == null ? '' : (facilityName.get(f.coveredWithId) ?? '')}</td>
-					<td class="small">{f.notes ?? ''}</td>
-					<td class="row">
-						<button onclick={() => edit(f)} disabled={busy || editing !== null}>Edit</button>
-						<button class="danger" onclick={() => remove(f)} disabled={busy}>Delete</button>
-					</td>
-				</tr>
-			{/if}
-		{:else}
-			<tr><td colspan="6" class="muted">No facilities yet.</td></tr>
-		{/each}
-	</tbody>
-</table>
+				<tr><td colspan="6" class="muted">No facilities yet.</td></tr>
+			{/each}
+		</tbody>
+	</table>
+</div>
 
 <h2>Add a facility</h2>
 <form class="row card form" onsubmit={add}>
@@ -275,23 +277,25 @@
 {/if}
 
 {#if runs.length > 0}
-	<table class="closures">
-		<thead>
-			<tr><th>Dates</th><th>Facility</th><th>Reason</th><th></th></tr>
-		</thead>
-		<tbody>
-			{#each runs as r (`${r.facilityId}|${r.from}`)}
-				<tr>
-					<td>{runText(r)}</td>
-					<td>{facilityName.get(r.facilityId)}</td>
-					<td>{r.reason ?? ''}</td>
-					<td>
-						<button class="danger" onclick={() => removeRun(r)} disabled={busy}>Remove</button>
-					</td>
-				</tr>
-			{/each}
-		</tbody>
-	</table>
+	<div class="table-scroll">
+		<table class="closures">
+			<thead>
+				<tr><th>Dates</th><th>Facility</th><th>Reason</th><th></th></tr>
+			</thead>
+			<tbody>
+				{#each runs as r (`${r.facilityId}|${r.from}`)}
+					<tr>
+						<td>{runText(r)}</td>
+						<td>{facilityName.get(r.facilityId)}</td>
+						<td>{r.reason ?? ''}</td>
+						<td>
+							<button class="danger" onclick={() => removeRun(r)} disabled={busy}>Remove</button>
+						</td>
+					</tr>
+				{/each}
+			</tbody>
+		</table>
+	</div>
 {/if}
 
 <style>

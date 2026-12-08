@@ -211,6 +211,18 @@
 		padding-top: 1.1rem;
 	}
 
+	/* Phones: the explanation goes under its field. */
+	@media (max-width: 640px) {
+		.weight {
+			grid-template-columns: 1fr;
+			gap: 0.25rem;
+		}
+
+		.explain {
+			padding-top: 0;
+		}
+	}
+
 	.bad-text {
 		color: var(--danger);
 	}

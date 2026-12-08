@@ -239,3 +239,68 @@ label.field > :is(input, select, textarea) {
 	letter-spacing: 0.02em;
 	color: var(--muted);
 }
+
+/* A wide table on a narrow screen scrolls sideways inside this box, not the whole page. */
+.table-scroll {
+	overflow-x: auto;
+	max-width: 100%;
+}
+
+/* Phones and touch screens. iOS zooms the page into any field whose text is under 16px, so fields
+   get 16px; controls get a finger-sized height. */
+@media (max-width: 640px), (pointer: coarse) {
+	input:not([type='checkbox'], [type='radio']),
+	select,
+	textarea {
+		font-size: 16px !important;
+	}
+
+	button,
+	select,
+	input:not([type='checkbox'], [type='radio']) {
+		min-height: 2.5rem;
+	}
+
+	input[type='checkbox'],
+	input[type='radio'] {
+		width: 1.15rem;
+		height: 1.15rem;
+	}
+}
+
+@media (max-width: 640px) {
+	h1 {
+		font-size: 1.35rem;
+	}
+
+	/* A form's fields take the full width, one under another. */
+	.card .row > label.field {
+		flex: 1 1 100%;
+	}
+}
+
+/* A row's action buttons (Edit, Delete…) stay in view at the right while the table scrolls. */
+.table-scroll td:last-child:has(> button, > .row > button),
+.table-scroll td.row:last-child:has(button) {
+	position: sticky;
+	right: 0;
+	background: var(--surface);
+	box-shadow: -1px 0 0 var(--border);
+}
+
+/* An inline edit form in a scrolling table stays on screen, not across the table's full width. */
+.table-scroll tr.editing > td > form {
+	position: sticky;
+	left: 0.5rem;
+	max-width: calc(100vw - 3rem);
+}
+
+/* A checkbox stays beside its text when the text wraps. */
+label.row:has(> input[type='checkbox']) {
+	flex-wrap: nowrap;
+	align-items: baseline;
+}
+
+input[type='file'] {
+	max-width: 100%;
+}

@@ -170,3 +170,8 @@ cd web && npm run check && npm test && npm run lint
 - **Generating a schedule** (`click role=button:Generate a draft`) takes a few seconds and then
   navigates to the new schedule. Wait for `role=heading:Score`, not for the click.
 
+- **Phone layouts are different markup, not just CSS.** At `viewport 428 745` (≤640px wide) date and facility
+  preferences show one provider at a time (picker `label=Show provider`, cells still named `Dr Chen, Jan 4, 2027`
+  / `Dr Adams at North`), and a schedule shows `.day-cards` instead of the grid. At ≤900px the nav links are behind
+  `click role=button:Menu`. A slot's options read `Dr Adams (at WST)` when that provider works elsewhere that day,
+  so `select … Dr Adams` fails there: pick someone free.

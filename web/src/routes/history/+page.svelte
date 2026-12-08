@@ -93,53 +93,55 @@
 			{/if}
 		</div>
 	{/if}
-	<table class="small">
-		<thead>
-			<tr>
-				<th>Month</th><th>History schedule</th><th class="num">Rows added</th><th>
-					Still missing a provider
-				</th>
-			</tr>
-		</thead>
-		<tbody>
-			{#each r.months as m (`${m.year}-${m.month}`)}
+	<div class="table-scroll">
+		<table class="small">
+			<thead>
 				<tr>
-					<td>{monthName(m)}</td>
-					<td>
-						{#if m.scheduleId != null}
-							<a href="/schedules/{m.scheduleId}">#{m.scheduleId}</a>
-						{:else}
-							<span class="muted">new</span>
-						{/if}
-					</td>
-					<td class="num">{m.added}</td>
-					<td>
-						{#if m.missingDays.length === 0}
-							<span class="badge ok">None</span>
-						{:else}
-							<details>
-								<summary>
-									<span class="badge warn">{m.missingDays.length}</span>
-									facility-day{m.missingDays.length === 1 ? '' : 's'}
-								</summary>
-								<span class="small">
-									{m.missingDays
-										.slice(0, SHOWN_MISSING)
-										.map(
-											(d) =>
-												`${shortDate(d.date)} ${facilityCode.get(d.facilityId) ?? `#${d.facilityId}`}`
-										)
-										.join(', ')}{m.missingDays.length > SHOWN_MISSING
-										? `, …and ${m.missingDays.length - SHOWN_MISSING} more`
-										: ''}.
-								</span>
-							</details>
-						{/if}
-					</td>
+					<th>Month</th><th>History schedule</th><th class="num">Rows added</th><th>
+						Still missing a provider
+					</th>
 				</tr>
-			{/each}
-		</tbody>
-	</table>
+			</thead>
+			<tbody>
+				{#each r.months as m (`${m.year}-${m.month}`)}
+					<tr>
+						<td>{monthName(m)}</td>
+						<td>
+							{#if m.scheduleId != null}
+								<a href="/schedules/{m.scheduleId}">#{m.scheduleId}</a>
+							{:else}
+								<span class="muted">new</span>
+							{/if}
+						</td>
+						<td class="num">{m.added}</td>
+						<td>
+							{#if m.missingDays.length === 0}
+								<span class="badge ok">None</span>
+							{:else}
+								<details>
+									<summary>
+										<span class="badge warn">{m.missingDays.length}</span>
+										facility-day{m.missingDays.length === 1 ? '' : 's'}
+									</summary>
+									<span class="small">
+										{m.missingDays
+											.slice(0, SHOWN_MISSING)
+											.map(
+												(d) =>
+													`${shortDate(d.date)} ${facilityCode.get(d.facilityId) ?? `#${d.facilityId}`}`
+											)
+											.join(', ')}{m.missingDays.length > SHOWN_MISSING
+											? `, …and ${m.missingDays.length - SHOWN_MISSING} more`
+											: ''}.
+									</span>
+								</details>
+							{/if}
+						</td>
+					</tr>
+				{/each}
+			</tbody>
+		</table>
+	</div>
 {/snippet}
 
 <svelte:head>
@@ -295,38 +297,40 @@
 		Coverage of record: each month's history or published schedule. Missing days count as nobody
 		working, which skews fair shares.
 	</p>
-	<table class="small">
-		<thead>
-			<tr>
-				<th>Month</th><th class="num">Needed</th><th class="num">Covered</th><th class="num">
-					Missing
-				</th><th></th>
-			</tr>
-		</thead>
-		<tbody>
-			{#each months as m (`${m.year}-${m.month}`)}
-				<tr class:muted={beforeStart(m)}>
-					<td>{monthName(m)}</td>
-					<td class="num">{m.needed}</td>
-					<td class="num">{m.covered}</td>
-					<td class="num">{m.missing}</td>
-					<td>
-						{#if beforeStart(m)}
-							before history start
-						{:else if m.needed === 0}
-							—
-						{:else if m.missing === 0}
-							<span class="badge ok">Complete</span>
-						{:else if m.covered === 0}
-							<span class="badge bad">None</span>
-						{:else}
-							<span class="badge warn">Partial</span>
-						{/if}
-					</td>
+	<div class="table-scroll">
+		<table class="small">
+			<thead>
+				<tr>
+					<th>Month</th><th class="num">Needed</th><th class="num">Covered</th><th class="num">
+						Missing
+					</th><th></th>
 				</tr>
-			{/each}
-		</tbody>
-	</table>
+			</thead>
+			<tbody>
+				{#each months as m (`${m.year}-${m.month}`)}
+					<tr class:muted={beforeStart(m)}>
+						<td>{monthName(m)}</td>
+						<td class="num">{m.needed}</td>
+						<td class="num">{m.covered}</td>
+						<td class="num">{m.missing}</td>
+						<td>
+							{#if beforeStart(m)}
+								before history start
+							{:else if m.needed === 0}
+								—
+							{:else if m.missing === 0}
+								<span class="badge ok">Complete</span>
+							{:else if m.covered === 0}
+								<span class="badge bad">None</span>
+							{:else}
+								<span class="badge warn">Partial</span>
+							{/if}
+						</td>
+					</tr>
+				{/each}
+			</tbody>
+		</table>
+	</div>
 </section>
 
 <style>

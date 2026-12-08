@@ -60,22 +60,24 @@
 
 {#if error}<p class="error" role="alert">{error}</p>{/if}
 
-<table>
-	<thead>
-		<tr><th>Date</th><th>Holiday</th><th></th></tr>
-	</thead>
-	<tbody>
-		{#each data.holidays as h (h.date)}
-			<tr>
-				<td>{dayOfWeekLabel(h.date)}, {shortDate(h.date)}</td>
-				<td>{h.name}</td>
-				<td><button class="danger" onclick={() => remove(h)} disabled={busy}>Remove</button></td>
-			</tr>
-		{:else}
-			<tr><td colspan="3" class="muted">No holidays entered for {data.year}.</td></tr>
-		{/each}
-	</tbody>
-</table>
+<div class="table-scroll">
+	<table>
+		<thead>
+			<tr><th>Date</th><th>Holiday</th><th></th></tr>
+		</thead>
+		<tbody>
+			{#each data.holidays as h (h.date)}
+				<tr>
+					<td>{dayOfWeekLabel(h.date)}, {shortDate(h.date)}</td>
+					<td>{h.name}</td>
+					<td><button class="danger" onclick={() => remove(h)} disabled={busy}>Remove</button></td>
+				</tr>
+			{:else}
+				<tr><td colspan="3" class="muted">No holidays entered for {data.year}.</td></tr>
+			{/each}
+		</tbody>
+	</table>
+</div>
 
 <h2>Add a holiday</h2>
 <form class="row card add" onsubmit={add}>

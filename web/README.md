@@ -19,6 +19,14 @@ npm run dev
 Open http://localhost:5173. Vite forwards `/api` to the API on http://localhost:5293 (set `ONCALL_API_URL` to change
 it), so the browser sees one origin and the sign-in cookie works as in production.
 
+### On a phone
+
+Pages switch to phone layouts at 640px wide and to a menu at 900px (see decision 20 in `docs/architecture.md`). A
+desktop browser's device toolbar (F12, then the phone icon; pick iPhone 12 Pro, or 428 × 745) shows them. To try
+a real phone on the same Wi-Fi, start Vite with `npm run dev -- --host` and open the "Network" address it prints
+(http://<this computer's IP>:5173). Vite still forwards `/api` to the API on this computer, and the sign-in cookie
+works over plain HTTP because it is Secure only on HTTPS requests. Windows may ask to let Node through the firewall.
+
 ## API types
 
 `src/lib/api/schema.d.ts` is generated from the API's OpenAPI document and committed, together with `openapi.json`.
@@ -48,6 +56,7 @@ build copies `build/` there.
   session-expiry hook.
 - `src/lib/dates.ts`: ISO date helpers (UTC, Friday–Sunday weekends).
 - `src/lib/rules.ts`: plain-language names for the scoring rules.
+- `src/lib/viewport.ts`: `phone`, true on phone-sized screens, for pages with a separate phone layout.
 - `src/routes/`: one folder per screen. Each `+page.ts` loads data after the layout has checked the session.
 
 Imports from `src/lib` use `#lib/...` with the file extension (`#lib/dates.ts`).

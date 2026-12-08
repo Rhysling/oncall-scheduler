@@ -134,101 +134,103 @@
 {#if error}<p class="error" role="alert">{error}</p>{/if}
 {#if notice}<p class="badge ok" role="status">{notice}</p>{/if}
 
-<table>
-	<thead>
-		<tr>
-			<th>Name</th><th>User name</th><th>Email</th><th>Cell phone</th><th>Role</th><th>
-				Status
-			</th><th></th>
-		</tr>
-	</thead>
-	<tbody>
-		{#each data.users as u (u.id)}
-			{#if editing?.id === u.id}
-				<tr class="editing">
-					<td colspan="7">
-						<form class="row edit" onsubmit={save}>
-							<label class="field">Name <input bind:value={editing.name} required /></label>
-							<label class="field">
-								User name <input bind:value={editing.username} autocomplete="off" required />
-							</label>
-							<label class="field">
-								Email <input type="email" bind:value={editing.email} autocomplete="off" />
-							</label>
-							<label class="field">
-								Cell phone <input type="tel" bind:value={editing.cellPhone} autocomplete="off" />
-							</label>
-							<label class="field">
-								Role
-								<select bind:value={editing.role}>
-									{#each roles as r (r)}<option value={r}>{r}</option>{/each}
-								</select>
-							</label>
-							<label class="row small check">
-								<input type="checkbox" bind:checked={editing.active} /> Active
-							</label>
-							<button class="primary" type="submit" disabled={busy}>Save</button>
-							<button type="button" onclick={() => (editing = null)}>Cancel</button>
-						</form>
-					</td>
-				</tr>
-			{:else}
-				<tr class:inactive={!u.active}>
-					<td>
-						{u.name}
-						{#if u.id === data.user?.id}<span class="muted small">(you)</span>{/if}
-					</td>
-					<td>{u.username}</td>
-					<td>{u.email ?? ''}</td>
-					<td class="nowrap">{formatPhone(u.cellPhone)}</td>
-					<td><span class="badge {u.role === 'Admin' ? 'accent' : ''}">{u.role}</span></td>
-					<td>
-						{#if u.active}<span class="badge ok">Active</span>{:else}<span class="badge">
-								Inactive
-							</span>{/if}
-					</td>
-					<td class="row">
-						<button onclick={() => edit(u)} disabled={busy || editing !== null}>Edit</button>
-						<button
-							onclick={() => {
-								editing = null;
-								settingPassword = { id: u.id, name: u.name, password: '' };
-							}}
-							disabled={busy}
-						>
-							Set password
-						</button>
-					</td>
-				</tr>
-				{#if settingPassword?.id === u.id}
+<div class="table-scroll">
+	<table>
+		<thead>
+			<tr>
+				<th>Name</th><th>User name</th><th>Email</th><th>Cell phone</th><th>Role</th><th>
+					Status
+				</th><th></th>
+			</tr>
+		</thead>
+		<tbody>
+			{#each data.users as u (u.id)}
+				{#if editing?.id === u.id}
 					<tr class="editing">
 						<td colspan="7">
-							<form class="row edit" onsubmit={setPassword}>
+							<form class="row edit" onsubmit={save}>
+								<label class="field">Name <input bind:value={editing.name} required /></label>
 								<label class="field">
-									New password for {u.name}
-									<input
-										type="password"
-										bind:value={settingPassword.password}
-										autocomplete="new-password"
-										minlength="8"
-										required
-									/>
+									User name <input bind:value={editing.username} autocomplete="off" required />
 								</label>
-								<button class="primary" type="submit" disabled={busy}>Set password</button>
-								<button type="button" onclick={() => (settingPassword = null)}>Cancel</button>
-								<span class="muted small">
-									At least 8 characters. Signs {u.name} out everywhere.
-								</span>
+								<label class="field">
+									Email <input type="email" bind:value={editing.email} autocomplete="off" />
+								</label>
+								<label class="field">
+									Cell phone <input type="tel" bind:value={editing.cellPhone} autocomplete="off" />
+								</label>
+								<label class="field">
+									Role
+									<select bind:value={editing.role}>
+										{#each roles as r (r)}<option value={r}>{r}</option>{/each}
+									</select>
+								</label>
+								<label class="row small check">
+									<input type="checkbox" bind:checked={editing.active} /> Active
+								</label>
+								<button class="primary" type="submit" disabled={busy}>Save</button>
+								<button type="button" onclick={() => (editing = null)}>Cancel</button>
 							</form>
 						</td>
 					</tr>
+				{:else}
+					<tr class:inactive={!u.active}>
+						<td>
+							{u.name}
+							{#if u.id === data.user?.id}<span class="muted small">(you)</span>{/if}
+						</td>
+						<td>{u.username}</td>
+						<td>{u.email ?? ''}</td>
+						<td class="nowrap">{formatPhone(u.cellPhone)}</td>
+						<td><span class="badge {u.role === 'Admin' ? 'accent' : ''}">{u.role}</span></td>
+						<td>
+							{#if u.active}<span class="badge ok">Active</span>{:else}<span class="badge">
+									Inactive
+								</span>{/if}
+						</td>
+						<td class="row">
+							<button onclick={() => edit(u)} disabled={busy || editing !== null}>Edit</button>
+							<button
+								onclick={() => {
+									editing = null;
+									settingPassword = { id: u.id, name: u.name, password: '' };
+								}}
+								disabled={busy}
+							>
+								Set password
+							</button>
+						</td>
+					</tr>
+					{#if settingPassword?.id === u.id}
+						<tr class="editing">
+							<td colspan="7">
+								<form class="row edit" onsubmit={setPassword}>
+									<label class="field">
+										New password for {u.name}
+										<input
+											type="password"
+											bind:value={settingPassword.password}
+											autocomplete="new-password"
+											minlength="8"
+											required
+										/>
+									</label>
+									<button class="primary" type="submit" disabled={busy}>Set password</button>
+									<button type="button" onclick={() => (settingPassword = null)}>Cancel</button>
+									<span class="muted small">
+										At least 8 characters. Signs {u.name} out everywhere.
+									</span>
+								</form>
+							</td>
+						</tr>
+					{/if}
 				{/if}
-			{/if}
-		{:else}
-			<tr><td colspan="7" class="muted">No users yet.</td></tr>
-		{/each}
-	</tbody>
-</table>
+			{:else}
+				<tr><td colspan="7" class="muted">No users yet.</td></tr>
+			{/each}
+		</tbody>
+	</table>
+</div>
 
 <h2>Add a user</h2>
 <form class="row card add" onsubmit={add}>

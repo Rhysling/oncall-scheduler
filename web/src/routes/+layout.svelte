@@ -1,6 +1,6 @@
 <script lang="ts">
 	import '../app.css';
-	import { goto, invalidate } from '$app/navigation';
+	import { afterNavigate, goto, invalidate } from '$app/navigation';
 	import { page } from '$app/state';
 	import { api, setUnauthorizedHandler } from '#lib/api/client.ts';
 	import type { LayoutProps } from './$types';
@@ -25,11 +25,17 @@
 			goto(`/login?next=${encodeURIComponent(page.url.pathname + page.url.search)}`);
 	});
 
+	/** The menu on narrow screens (900px and under), where the links don't fit in the header. */
+	let menuOpen = $state(false);
+	afterNavigate(() => (menuOpen = false));
+
 	async function logout() {
 		await api.POST('/api/auth/logout');
 		await invalidate('app:session');
 	}
 </script>
+
+<svelte:window onkeydown={(e) => e.key === 'Escape' && (menuOpen = false)} />
 
 <svelte:head>
 	<title>OnCall Scheduler</title>
@@ -37,30 +43,40 @@
 
 <!-- The printable schedules open in their own window: no navigation there. -->
 {#if data.user && !page.url.pathname.startsWith('/schedules/print')}
-	<header>
+	<header class:open={menuOpen}>
 		<a class="brand" href="/">OnCall Scheduler</a>
-		<nav aria-label="Main">
-			{#each data.isAdmin ? links : [] as link (link.href)}
+		<button
+			class="menu-button"
+			aria-expanded={menuOpen}
+			aria-controls="menu"
+			onclick={() => (menuOpen = !menuOpen)}
+		>
+			{menuOpen ? 'Close' : 'Menu'}
+		</button>
+		<div class="menu" id="menu">
+			<nav aria-label="Main">
+				{#each data.isAdmin ? links : [] as link (link.href)}
+					<a
+						href={link.href}
+						aria-current={page.url.pathname.startsWith(link.section ?? link.href)
+							? 'page'
+							: undefined}
+					>
+						{link.label}
+					</a>
+				{/each}
+			</nav>
+			<span class="user">
 				<a
-					href={link.href}
-					aria-current={page.url.pathname.startsWith(link.section ?? link.href)
-						? 'page'
-						: undefined}
+					href="/account"
+					title="Your account"
+					aria-current={page.url.pathname === '/account' ? 'page' : undefined}
 				>
-					{link.label}
+					{data.user.name}
 				</a>
-			{/each}
-		</nav>
-		<span class="user">
-			<a
-				href="/account"
-				title="Your account"
-				aria-current={page.url.pathname === '/account' ? 'page' : undefined}
-			>
-				{data.user.name}
-			</a>
-			<button class="link" onclick={logout}>Sign out</button>
-		</span>
+				<button class="link" onclick={logout}>Sign out</button>
+			</span>
+		</div>
 	</header>
 {/if}
 
@@ -82,6 +98,18 @@
 		font-weight: 700;
 		color: var(--text);
 		text-decoration: none;
+		white-space: nowrap;
+	}
+
+	.menu {
+		display: flex;
+		align-items: center;
+		gap: 1.5rem;
+		flex: 1;
+	}
+
+	.menu-button {
+		display: none;
 	}
 
 	nav {
@@ -112,10 +140,63 @@
 		color: var(--muted);
 		display: flex;
 		gap: 0.75rem;
+		white-space: nowrap;
 	}
 
 	main {
 		padding: 1.25rem;
 		max-width: 1400px;
+	}
+
+	/* Tablets in portrait and phones: the links move into a menu that a button opens. */
+	@media (max-width: 900px) {
+		header {
+			flex-wrap: wrap;
+			justify-content: space-between;
+			gap: 0.5rem;
+			padding: 0.5rem 0.75rem;
+		}
+
+		.menu-button {
+			display: block;
+			min-width: 5rem;
+		}
+
+		.menu {
+			display: none;
+			flex: 1 1 100%;
+			flex-direction: column;
+			align-items: stretch;
+			gap: 0.5rem;
+			padding: 0.25rem 0 0.5rem;
+		}
+
+		header.open .menu {
+			display: flex;
+		}
+
+		nav {
+			display: grid;
+			grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
+			gap: 0.3rem;
+		}
+
+		nav a {
+			padding: 0.65rem 0.75rem;
+			background: #f3f4f6;
+		}
+
+		.user {
+			justify-content: space-between;
+			align-items: center;
+			border-top: 1px solid var(--border);
+			padding-top: 0.6rem;
+		}
+	}
+
+	@media (max-width: 640px) {
+		main {
+			padding: 0.75rem;
+		}
 	}
 </style>

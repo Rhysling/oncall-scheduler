@@ -113,25 +113,27 @@
 {#if notice}<p class="badge ok" role="status">{notice}</p>{/if}
 
 <h2>Databases</h2>
-<table>
-	<thead>
-		<tr><th>File</th><th>Holds</th><th class="num">Size</th><th></th></tr>
-	</thead>
-	<tbody>
-		<tr>
-			<td>oncall.db</td>
-			<td>Scheduler data (schema version {data.info.onCallVersion})</td>
-			<td class="num">{formatSize(data.info.onCallSize)}</td>
-			<td><a href="/api/db/files/oncall.db" download>Download</a></td>
-		</tr>
-		<tr>
-			<td>admin.db</td>
-			<td>Users and snapshots</td>
-			<td class="num">{formatSize(data.info.adminSize)}</td>
-			<td><a href="/api/db/files/admin.db" download>Download</a></td>
-		</tr>
-	</tbody>
-</table>
+<div class="table-scroll">
+	<table>
+		<thead>
+			<tr><th>File</th><th>Holds</th><th class="num">Size</th><th></th></tr>
+		</thead>
+		<tbody>
+			<tr>
+				<td>oncall.db</td>
+				<td>Scheduler data (schema version {data.info.onCallVersion})</td>
+				<td class="num">{formatSize(data.info.onCallSize)}</td>
+				<td><a href="/api/db/files/oncall.db" download>Download</a></td>
+			</tr>
+			<tr>
+				<td>admin.db</td>
+				<td>Users and snapshots</td>
+				<td class="num">{formatSize(data.info.adminSize)}</td>
+				<td><a href="/api/db/files/admin.db" download>Download</a></td>
+			</tr>
+		</tbody>
+	</table>
+</div>
 
 <div class="forms">
 	<section>
@@ -169,30 +171,32 @@
 </div>
 
 <h2>Snapshots</h2>
-<table>
-	<thead>
-		<tr><th class="num">Id</th><th>Taken</th><th>Note</th><th class="num">Size</th><th></th></tr>
-	</thead>
-	<tbody>
-		{#each data.snapshots as s (s.id)}
-			<tr>
-				<td class="num">{s.id}</td>
-				<td class="nowrap">{taken(s)}</td>
-				<td>{s.note}</td>
-				<td class="num nowrap">{formatSize(s.size)}</td>
-				<td>
-					<div class="row nowrap">
-						<a href="/api/db/snapshots/{s.id}/file" download>Download</a>
-						<button onclick={() => restore(s)} disabled={busy}>Restore</button>
-						<button class="danger" onclick={() => remove(s)} disabled={busy}>Delete</button>
-					</div>
-				</td>
-			</tr>
-		{:else}
-			<tr><td colspan="5" class="muted">No snapshots yet.</td></tr>
-		{/each}
-	</tbody>
-</table>
+<div class="table-scroll">
+	<table>
+		<thead>
+			<tr><th class="num">Id</th><th>Taken</th><th>Note</th><th class="num">Size</th><th></th></tr>
+		</thead>
+		<tbody>
+			{#each data.snapshots as s (s.id)}
+				<tr>
+					<td class="num">{s.id}</td>
+					<td class="nowrap">{taken(s)}</td>
+					<td>{s.note}</td>
+					<td class="num nowrap">{formatSize(s.size)}</td>
+					<td>
+						<div class="row nowrap">
+							<a href="/api/db/snapshots/{s.id}/file" download>Download</a>
+							<button onclick={() => restore(s)} disabled={busy}>Restore</button>
+							<button class="danger" onclick={() => remove(s)} disabled={busy}>Delete</button>
+						</div>
+					</td>
+				</tr>
+			{:else}
+				<tr><td colspan="5" class="muted">No snapshots yet.</td></tr>
+			{/each}
+		</tbody>
+	</table>
+</div>
 
 <style>
 	h2 {
@@ -207,7 +211,7 @@
 
 	.forms form {
 		align-items: flex-end;
-		min-width: 420px;
+		min-width: min(420px, 100%);
 	}
 
 	.grow {

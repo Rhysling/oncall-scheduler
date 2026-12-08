@@ -3,6 +3,7 @@
 	import PreferenceTabs from '#lib/components/PreferenceTabs.svelte';
 	import { shortDate, toIso } from '#lib/dates.ts';
 	import { FACILITY_DEFAULT, FACILITY_LEVELS } from '#lib/preferences.ts';
+	import { phone } from '#lib/viewport.ts';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -63,6 +64,10 @@
 		})();
 	}
 
+	/** On a phone the grid is too wide, so the page shows one provider's facilities at a time. */
+	let pickedId = $state<number | null>(null);
+	const picked = $derived(data.providers.find((p) => p.id === pickedId) ?? data.providers[0]);
+
 	/** Providers who can work at each facility (anything but Cannot). */
 	const eligible = $derived(
 		new Map(
@@ -100,55 +105,101 @@
 	<p class="muted">Add providers and facilities first.</p>
 {:else if facilities.length === 0}
 	<p class="muted">Every facility has closed permanently.</p>
+{:else if phone.current}
+	<div class="card picker">
+		<label class="field">
+			Show provider
+			<select
+				value={String(picked.id)}
+				onchange={(e) => (pickedId = Number(e.currentTarget.value))}
+			>
+				{#each data.providers as p (p.id)}
+					<option value={String(p.id)}>{p.name} ({p.shortName})</option>
+				{/each}
+			</select>
+		</label>
+	</div>
+	{#key gridVersion}
+		<ul class="facility-list" aria-label="{picked.name}'s facility preferences">
+			{#each facilities as f (f.id)}
+				{@const value = valueOf(picked.id, f.id)}
+				{@const n = eligible.get(f.id) ?? 0}
+				<li>
+					<span class="name">
+						{f.name} <span class="code">{f.code}</span>
+						<span class="small muted" class:warn={n < 2 && !hasClosed(f)}>
+							{#if hasClosed(f)}closed {shortDate(f.activeTo!)} ·
+							{/if}{n} of {data.providers.length} can work here
+						</span>
+					</span>
+					<select
+						class="v{value}"
+						aria-label="{picked.name} at {f.name}"
+						value={String(value)}
+						disabled={busy}
+						onchange={(e) => setCell(picked.id, f.id, e.currentTarget.value)}
+					>
+						{#each FACILITY_LEVELS as l (l.value)}
+							<option value={String(l.value)}>{l.label}</option>
+						{/each}
+					</select>
+				</li>
+			{/each}
+		</ul>
+	{/key}
 {:else}
 	{#key gridVersion}
-		<table class="grid">
-			<thead>
-				<tr>
-					<th>Provider</th>
-					{#each facilities as f (f.id)}
-						<th>
-							{f.name} <span class="code">{f.code}</span>
-							{#if hasClosed(f)}<div class="small muted">closed {shortDate(f.activeTo!)}</div>{/if}
-						</th>
-					{/each}
-				</tr>
-			</thead>
-			<tbody>
-				{#each data.providers as p (p.id)}
+		<div class="table-scroll">
+			<table class="grid">
+				<thead>
 					<tr>
-						<th scope="row">{p.name} <span class="short-name">{p.shortName}</span></th>
+						<th>Provider</th>
 						{#each facilities as f (f.id)}
-							{@const value = valueOf(p.id, f.id)}
-							<td>
-								<select
-									class="v{value}"
-									aria-label="{p.name} at {f.name}"
-									value={String(value)}
-									disabled={busy}
-									onchange={(e) => setCell(p.id, f.id, e.currentTarget.value)}
-								>
-									{#each FACILITY_LEVELS as l (l.value)}
-										<option value={String(l.value)} title={l.hint}>{l.label}</option>
-									{/each}
-								</select>
+							<th>
+								{f.name} <span class="code">{f.code}</span>
+								{#if hasClosed(f)}<div class="small muted">
+										closed {shortDate(f.activeTo!)}
+									</div>{/if}
+							</th>
+						{/each}
+					</tr>
+				</thead>
+				<tbody>
+					{#each data.providers as p (p.id)}
+						<tr>
+							<th scope="row">{p.name} <span class="short-name">{p.shortName}</span></th>
+							{#each facilities as f (f.id)}
+								{@const value = valueOf(p.id, f.id)}
+								<td>
+									<select
+										class="v{value}"
+										aria-label="{p.name} at {f.name}"
+										value={String(value)}
+										disabled={busy}
+										onchange={(e) => setCell(p.id, f.id, e.currentTarget.value)}
+									>
+										{#each FACILITY_LEVELS as l (l.value)}
+											<option value={String(l.value)} title={l.hint}>{l.label}</option>
+										{/each}
+									</select>
+								</td>
+							{/each}
+						</tr>
+					{/each}
+				</tbody>
+				<tfoot>
+					<tr>
+						<th scope="row" class="small">Can work here</th>
+						{#each facilities as f (f.id)}
+							{@const n = eligible.get(f.id) ?? 0}
+							<td class="small" class:warn={n < 2 && !hasClosed(f)}>
+								{n} of {data.providers.length}
 							</td>
 						{/each}
 					</tr>
-				{/each}
-			</tbody>
-			<tfoot>
-				<tr>
-					<th scope="row" class="small">Can work here</th>
-					{#each facilities as f (f.id)}
-						{@const n = eligible.get(f.id) ?? 0}
-						<td class="small" class:warn={n < 2 && !hasClosed(f)}>
-							{n} of {data.providers.length}
-						</td>
-					{/each}
-				</tr>
-			</tfoot>
-		</table>
+				</tfoot>
+			</table>
+		</div>
 	{/key}
 {/if}
 
@@ -205,6 +256,51 @@
 	tfoot th,
 	tfoot td {
 		background: #eef0f3;
+	}
+
+	/* The phone layout: one provider, a row per facility. */
+	.picker {
+		margin-bottom: 0.75rem;
+	}
+
+	.facility-list {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		background: var(--surface);
+		border: 1px solid var(--border);
+		border-radius: var(--radius);
+	}
+
+	.facility-list li {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) 9rem;
+		align-items: center;
+		gap: 0.5rem;
+		padding: 0.4rem 0.6rem;
+		border-bottom: 1px solid var(--border);
+	}
+
+	.facility-list li:last-child {
+		border-bottom: none;
+	}
+
+	.facility-list .name {
+		font-weight: 500;
+	}
+
+	.facility-list .name .small {
+		display: block;
+		font-weight: 400;
+	}
+
+	.facility-list .warn {
+		color: var(--danger);
+		font-weight: 600;
+	}
+
+	.facility-list select {
+		width: 100%;
 	}
 
 	td.warn {

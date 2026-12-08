@@ -154,103 +154,106 @@
 
 {#if error}<p class="error" role="alert">{error}</p>{/if}
 
-<table>
-	<thead>
-		<tr>
-			<th>Name</th><th>Short name</th><th>Balancing</th><th>FTE today</th><th>FTE periods</th><th>
-				Notes
-			</th><th></th>
-		</tr>
-	</thead>
-	<tbody>
-		{#each data.providers as p (p.id)}
-			{#if editing?.id === p.id}
-				<tr class="editing">
-					<td colspan="7">
-						<form class="edit" onsubmit={save}>
-							<div class="row">
-								<label class="field">Name <input bind:value={editing.name} required /></label>
-								<label class="field">
-									Short name <ShortNameInput bind:value={editing.shortName} />
-								</label>
-								<label class="field grow">Notes <input bind:value={editing.notes} /></label>
-								<label class="row small check">
-									<input type="checkbox" bind:checked={editing.noBalancing} /> No balancing
-								</label>
-							</div>
-							<fieldset>
-								<legend>FTE periods</legend>
-								{#each editing.periods as period, i (i)}
-									<div class="row">
-										<label class="field">
-											From <input type="date" bind:value={period.from} required />
-										</label>
-										<label class="field">
-											To (optional) <input type="date" bind:value={period.to} />
-										</label>
-										<label class="field">
-											FTE %
-											<input
-												type="number"
-												min="0"
-												max="100"
-												bind:value={period.ftePercent}
-												required
-												style="width: 6rem"
-											/>
-										</label>
-										<button
-											type="button"
-											class="danger"
-											onclick={() => editing?.periods.splice(i, 1)}
-										>
-											Remove
-										</button>
-									</div>
-								{/each}
-								<button
-									type="button"
-									onclick={() => editing?.periods.push({ from: today, to: null, ftePercent: 100 })}
+<div class="table-scroll">
+	<table>
+		<thead>
+			<tr>
+				<th>Name</th><th>Short name</th><th>Balancing</th><th>FTE today</th><th>FTE periods</th><th>
+					Notes
+				</th><th></th>
+			</tr>
+		</thead>
+		<tbody>
+			{#each data.providers as p (p.id)}
+				{#if editing?.id === p.id}
+					<tr class="editing">
+						<td colspan="7">
+							<form class="edit" onsubmit={save}>
+								<div class="row">
+									<label class="field">Name <input bind:value={editing.name} required /></label>
+									<label class="field">
+										Short name <ShortNameInput bind:value={editing.shortName} />
+									</label>
+									<label class="field grow">Notes <input bind:value={editing.notes} /></label>
+									<label class="row small check">
+										<input type="checkbox" bind:checked={editing.noBalancing} /> No balancing
+									</label>
+								</div>
+								<fieldset>
+									<legend>FTE periods</legend>
+									{#each editing.periods as period, i (i)}
+										<div class="row">
+											<label class="field">
+												From <input type="date" bind:value={period.from} required />
+											</label>
+											<label class="field">
+												To (optional) <input type="date" bind:value={period.to} />
+											</label>
+											<label class="field">
+												FTE %
+												<input
+													type="number"
+													min="0"
+													max="100"
+													bind:value={period.ftePercent}
+													required
+													style="width: 6rem"
+												/>
+											</label>
+											<button
+												type="button"
+												class="danger"
+												onclick={() => editing?.periods.splice(i, 1)}
+											>
+												Remove
+											</button>
+										</div>
+									{/each}
+									<button
+										type="button"
+										onclick={() =>
+											editing?.periods.push({ from: today, to: null, ftePercent: 100 })}
+									>
+										Add period
+									</button>
+								</fieldset>
+								<div class="row">
+									<button class="primary" type="submit" disabled={busy}>Save</button>
+									<button type="button" onclick={() => (editing = null)}>Cancel</button>
+								</div>
+							</form>
+						</td>
+					</tr>
+				{:else}
+					<tr>
+						<td>{p.name}</td>
+						<td><span class="short-name">{p.shortName}</span></td>
+						<td>
+							{#if p.noBalancing}<span class="badge accent">No balancing</span>{:else}<span
+									class="muted small"
 								>
-									Add period
-								</button>
-							</fieldset>
-							<div class="row">
-								<button class="primary" type="submit" disabled={busy}>Save</button>
-								<button type="button" onclick={() => (editing = null)}>Cancel</button>
-							</div>
-						</form>
-					</td>
-				</tr>
+									Balanced
+								</span>{/if}
+						</td>
+						<td>{currentFte(p.id)}</td>
+						<td class="small">
+							{#each data.fte.get(p.id) ?? [] as period, i (i)}<div>
+									{periodText(period)}
+								</div>{:else}<span class="muted">none</span>{/each}
+						</td>
+						<td class="small">{p.notes ?? ''}</td>
+						<td class="row">
+							<button onclick={() => edit(p)} disabled={busy || editing !== null}>Edit</button>
+							<button class="danger" onclick={() => remove(p)} disabled={busy}>Delete</button>
+						</td>
+					</tr>
+				{/if}
 			{:else}
-				<tr>
-					<td>{p.name}</td>
-					<td><span class="short-name">{p.shortName}</span></td>
-					<td>
-						{#if p.noBalancing}<span class="badge accent">No balancing</span>{:else}<span
-								class="muted small"
-							>
-								Balanced
-							</span>{/if}
-					</td>
-					<td>{currentFte(p.id)}</td>
-					<td class="small">
-						{#each data.fte.get(p.id) ?? [] as period, i (i)}<div>
-								{periodText(period)}
-							</div>{:else}<span class="muted">none</span>{/each}
-					</td>
-					<td class="small">{p.notes ?? ''}</td>
-					<td class="row">
-						<button onclick={() => edit(p)} disabled={busy || editing !== null}>Edit</button>
-						<button class="danger" onclick={() => remove(p)} disabled={busy}>Delete</button>
-					</td>
-				</tr>
-			{/if}
-		{:else}
-			<tr><td colspan="7" class="muted">No providers yet.</td></tr>
-		{/each}
-	</tbody>
-</table>
+				<tr><td colspan="7" class="muted">No providers yet.</td></tr>
+			{/each}
+		</tbody>
+	</table>
+</div>
 
 <h2>Add a provider</h2>
 <form class="row card add" onsubmit={add}>

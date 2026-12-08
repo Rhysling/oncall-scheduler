@@ -12,6 +12,7 @@
 		shortDate
 	} from '#lib/dates.ts';
 	import { DATE_LEVELS, dateLevelLabel, weeklyRuleFor } from '#lib/preferences.ts';
+	import { phone } from '#lib/viewport.ts';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -38,6 +39,13 @@
 			.sort((a, b) => a.shortName.localeCompare(b.shortName))
 	);
 	const holidays = $derived(new Map(data.holidays.map((h) => [h.date, h.name])));
+
+	/**
+	 * On a phone the grid is too wide, so the page shows one provider's month as a list of days. The
+	 * choice is kept when the month changes; a provider with no column that month falls back to the first.
+	 */
+	let pickedId = $state<number | null>(null);
+	const picked = $derived(columns.find((p) => p.id === pickedId) ?? columns[0]);
 
 	/** True when the provider has FTE above 0 on the date (no FTE periods at all means always active). */
 	function isActive(providerId: number, date: string): boolean {
@@ -121,6 +129,11 @@
 	let rangeValue = $state('-3');
 	let rangeWeekdaysOnly = $state(false);
 	let rangeDone = $state('');
+	/** On a phone the range form starts folded away; opening it fills in the provider being shown. */
+	let rangeOpen = $state(false);
+	$effect(() => {
+		if (rangeOpen && !rangeProvider && picked) rangeProvider = String(picked.id);
+	});
 
 	/** Every date from `from` through `to`, at most a year. */
 	function datesBetween(from: string, to: string): string[] {
@@ -197,47 +210,121 @@
 
 <p class="muted small">
 	Forbidden and Must are hard rules; the others are weighed against fairness. A date with no entry
-	uses the provider’s weekly rule, if any, shown in italics (hover for details). Choosing Neutral on
-	such a date overrides the rule for that date only.
+	uses the provider’s weekly rule, if any, shown in italics{phone.current
+		? ''
+		: ' (hover for details)'}. Choosing Neutral on such a date overrides the rule for that date
+	only.
 </p>
 
 {#if error}<p class="error" role="alert">{error}</p>{/if}
 
-<form class="card range" onsubmit={applyRange}>
-	<strong>Set a range of dates</strong>
-	<div class="row fields">
-		<label class="field">
-			Provider
-			<select bind:value={rangeProvider} required>
-				<option value="" disabled>Choose…</option>
-				{#each data.providers as p (p.id)}<option value={String(p.id)}>{p.name}</option>{/each}
-			</select>
-		</label>
-		<label class="field">From <input type="date" bind:value={rangeFrom} required /></label>
-		<label class="field">
-			Through <input type="date" bind:value={rangeTo} min={rangeFrom} required />
-		</label>
-		<label class="field">
-			Preference
-			<select bind:value={rangeValue}>
-				{#each DATE_LEVELS as l (l.value)}<option value={String(l.value)}>{l.label}</option>{/each}
-				<option value="">Clear (no entry)</option>
-			</select>
-		</label>
-		<label class="row small check">
-			<input type="checkbox" bind:checked={rangeWeekdaysOnly} /> Mon–Thu only
-		</label>
-		<button class="primary" type="submit" disabled={busy || rangeDates.length === 0}>
-			Apply to {rangeDates.length} day{rangeDates.length === 1 ? '' : 's'}
-		</button>
+{#snippet rangeForm()}
+	<form class="range-form" onsubmit={applyRange}>
+		<div class="row fields">
+			<label class="field">
+				Provider
+				<select bind:value={rangeProvider} required>
+					<option value="" disabled>Choose…</option>
+					{#each data.providers as p (p.id)}<option value={String(p.id)}>{p.name}</option>{/each}
+				</select>
+			</label>
+			<label class="field">From <input type="date" bind:value={rangeFrom} required /></label>
+			<label class="field">
+				Through <input type="date" bind:value={rangeTo} min={rangeFrom} required />
+			</label>
+			<label class="field">
+				Preference
+				<select bind:value={rangeValue}>
+					{#each DATE_LEVELS as l (l.value)}<option value={String(l.value)}>
+							{l.label}
+						</option>{/each}
+					<option value="">Clear (no entry)</option>
+				</select>
+			</label>
+			<label class="row small check">
+				<input type="checkbox" bind:checked={rangeWeekdaysOnly} /> Mon–Thu only
+			</label>
+			<button class="primary" type="submit" disabled={busy || rangeDates.length === 0}>
+				Apply to {rangeDates.length} day{rangeDates.length === 1 ? '' : 's'}
+			</button>
+		</div>
+		{#if rangeDone}<p class="small ok">{rangeDone}</p>{/if}
+	</form>
+{/snippet}
+
+{#if phone.current}
+	<details class="card range" bind:open={rangeOpen}>
+		<summary><strong>Set a range of dates</strong></summary>
+		{@render rangeForm()}
+	</details>
+{:else}
+	<div class="card range">
+		<strong>Set a range of dates</strong>
+		{@render rangeForm()}
 	</div>
-	{#if rangeDone}<p class="small ok">{rangeDone}</p>{/if}
-</form>
+{/if}
 
 {#if data.providers.length === 0}
 	<p class="muted">Add providers first.</p>
 {:else if columns.length === 0}
 	<p class="muted">No provider is active in {monthName(data.ym)}.</p>
+{:else if phone.current}
+	{@const t = totals.get(picked.id)}
+	<div class="card picker">
+		<label class="field">
+			Show provider
+			<select
+				value={String(picked.id)}
+				onchange={(e) => (pickedId = Number(e.currentTarget.value))}
+			>
+				{#each columns as p (p.id)}
+					<option value={String(p.id)}>{p.name} ({p.shortName})</option>
+				{/each}
+			</select>
+		</label>
+		<p class="small muted totals">
+			{monthName(data.ym)}: Forbidden {t?.forbidden ?? 0} · Avoid {t?.avoid ?? 0} · Prefer {t?.prefer ??
+				0} · Must {t?.must ?? 0}
+		</p>
+	</div>
+	{#key gridVersion}
+		<ol class="day-list" aria-label="{picked.name}, {monthName(data.ym)}">
+			{#each days as date (date)}
+				{@const entered = entries.get(key(picked.id, date))}
+				{@const rule = entered == null ? ruleText(picked.id, date) : null}
+				{@const active = isActive(picked.id, date)}
+				<li
+					class:weekend={isWeekend(date)}
+					class:holiday={holidays.has(date)}
+					class:inactive={!active}
+				>
+					<span class="day">
+						{dayLabel(date)}
+						{#if holidays.has(date)}<span class="hol-name">{holidays.get(date)}</span>{/if}
+					</span>
+					<select
+						class={levelClass(effective(picked.id, date))}
+						class:inherited={rule != null}
+						aria-label="{picked.name}, {shortDate(date)}"
+						value={entered == null ? '' : String(entered)}
+						disabled={busy}
+						onchange={(e) => setCell(picked.id, date, e.currentTarget.value)}
+					>
+						<option value="">{rule ?? ''}</option>
+						{#each DATE_LEVELS as l (l.value)}
+							<option value={String(l.value)}>{l.label}</option>
+						{/each}
+					</select>
+					{#if rule != null}<span class="note">{rule} (weekly rule)</span>{/if}
+					{#if !active}<span class="note">Not active (FTE 0)</span>{/if}
+				</li>
+			{/each}
+		</ol>
+	{/key}
+	<p class="muted small">
+		Weekend days (Fri–Sun) are shaded; holidays are named. Hatched days are dates the provider is
+		not active.
+	</p>
 {:else}
 	<div class="grid-wrap" {@attach fitToViewport}>
 		{#key gridVersion}
@@ -315,11 +402,37 @@
 		font-size: 1.5rem;
 		text-decoration: none;
 		padding: 0 0.4rem;
+		min-width: 2.75rem;
 	}
 
 	.range {
 		margin-bottom: 1rem;
 		max-width: 1000px;
+	}
+
+	.range summary {
+		cursor: pointer;
+		min-height: 2rem;
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+	}
+
+	.range summary::before {
+		content: '▸';
+		color: var(--muted);
+	}
+
+	.range[open] summary::before {
+		content: '▾';
+	}
+
+	.range summary::-webkit-details-marker {
+		display: none;
+	}
+
+	.range summary {
+		list-style: none;
 	}
 
 	.range .fields {
@@ -430,40 +543,117 @@
 		color: var(--muted);
 	}
 
-	.grid select.inherited {
+	/* A touch screen (a tablet) gets the grid with 16px text: wide enough for "Prefer strongly". */
+	@media (pointer: coarse) {
+		.grid select {
+			width: 9.5rem;
+		}
+	}
+
+	select.inherited {
 		font-style: italic;
 	}
 
-	.grid select.neg3 {
+	select.neg3 {
 		background: #f6c9c4;
 		color: var(--danger);
 		font-weight: 600;
 	}
 
-	.grid select.neg2 {
+	select.neg2 {
 		background: #fbdcd8;
 		color: var(--danger);
 	}
 
-	.grid select.neg1 {
+	select.neg1 {
 		background: var(--danger-soft);
 		color: var(--danger);
 	}
 
-	.grid select.pos1 {
+	select.pos1 {
 		background: var(--ok-soft);
 		color: var(--ok);
 	}
 
-	.grid select.pos2 {
+	select.pos2 {
 		background: #cdebd9;
 		color: var(--ok);
 	}
 
-	.grid select.pos3 {
+	select.pos3 {
 		background: #b3e0c4;
 		color: var(--ok);
 		font-weight: 600;
+	}
+
+	/* The phone layout: one provider, a row per day. */
+	.picker {
+		margin-bottom: 0.75rem;
+	}
+
+	.totals {
+		margin: 0.5rem 0 0;
+	}
+
+	.day-list {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		background: var(--surface);
+		border: 1px solid var(--border);
+		border-radius: var(--radius);
+	}
+
+	.day-list li {
+		display: grid;
+		grid-template-columns: 6.5rem minmax(0, 1fr);
+		align-items: center;
+		column-gap: 0.5rem;
+		padding: 0.3rem 0.5rem;
+		border-bottom: 1px solid var(--border);
+	}
+
+	.day-list li:last-child {
+		border-bottom: none;
+	}
+
+	.day-list li.weekend {
+		background: var(--weekend);
+	}
+
+	.day-list li.holiday {
+		background: var(--holiday);
+	}
+
+	.day-list li.inactive {
+		background: repeating-linear-gradient(-45deg, #eceef1, #eceef1 5px, #d5d9df 5px, #d5d9df 10px);
+	}
+
+	.day-list .day {
+		font-weight: 500;
+		line-height: 1.2;
+	}
+
+	.hol-name {
+		display: block;
+		color: var(--warn);
+		font-size: 0.8rem;
+		font-weight: 400;
+	}
+
+	.day-list select {
+		width: 100%;
+	}
+
+	.day-list select.neutral {
+		color: var(--muted);
+	}
+
+	.note {
+		grid-column: 2;
+		font-size: 0.8rem;
+		color: var(--muted);
+		font-style: italic;
 	}
 
 	tfoot th,

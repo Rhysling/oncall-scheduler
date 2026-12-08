@@ -302,51 +302,53 @@
 		</div>
 		<p class="muted small">{t.help}</p>
 		{#if rows.length > 0}
-			<table class="rules">
-				<thead>
-					<tr><th>On</th><th>Rule</th><th>Strength</th><th>Applies</th><th>Note</th><th></th></tr>
-				</thead>
-				<tbody>
-					{#each rows as { rule, text } (rule.id)}
-						<tr class:off={!rule.enabled} class:editing={form?.id === rule.id}>
-							<td>
-								<input
-									type="checkbox"
-									checked={rule.enabled}
-									disabled={busy}
-									aria-label="Rule on: {text}"
-									onchange={() => toggle(rule)}
-								/>
-							</td>
-							<td>{text}</td>
-							<td>
-								{#if rule.type === 'DayOfWeek'}
-									{@const hard = Math.abs(rule.preference ?? 0) === 3}
-									<span
-										class="badge"
-										class:bad={hard}
-										title="Set by the weekly rule's preference; weighed like a date preference"
-									>
-										{hard ? 'Hard' : 'Soft'}
-									</span>
-								{:else}
-									<span class="badge" class:bad={rule.strength === 'Hard'}>{rule.strength}</span>
-								{/if}
-							</td>
-							<td class="small">{periodText(rule) || 'Always'}</td>
-							<td class="small">{rule.note ?? ''}</td>
-							<td class="actions">
-								<button class="small" onclick={() => open(toForm(rule))} disabled={busy}>
-									Edit
-								</button>
-								<button class="small danger" onclick={() => remove(rule)} disabled={busy}>
-									Delete
-								</button>
-							</td>
-						</tr>
-					{/each}
-				</tbody>
-			</table>
+			<div class="table-scroll">
+				<table class="rules">
+					<thead>
+						<tr><th>On</th><th>Rule</th><th>Strength</th><th>Applies</th><th>Note</th><th></th></tr>
+					</thead>
+					<tbody>
+						{#each rows as { rule, text } (rule.id)}
+							<tr class:off={!rule.enabled} class:editing={form?.id === rule.id}>
+								<td>
+									<input
+										type="checkbox"
+										checked={rule.enabled}
+										disabled={busy}
+										aria-label="Rule on: {text}"
+										onchange={() => toggle(rule)}
+									/>
+								</td>
+								<td>{text}</td>
+								<td>
+									{#if rule.type === 'DayOfWeek'}
+										{@const hard = Math.abs(rule.preference ?? 0) === 3}
+										<span
+											class="badge"
+											class:bad={hard}
+											title="Set by the weekly rule's preference; weighed like a date preference"
+										>
+											{hard ? 'Hard' : 'Soft'}
+										</span>
+									{:else}
+										<span class="badge" class:bad={rule.strength === 'Hard'}>{rule.strength}</span>
+									{/if}
+								</td>
+								<td class="small">{periodText(rule) || 'Always'}</td>
+								<td class="small">{rule.note ?? ''}</td>
+								<td class="actions">
+									<button class="small" onclick={() => open(toForm(rule))} disabled={busy}>
+										Edit
+									</button>
+									<button class="small danger" onclick={() => remove(rule)} disabled={busy}>
+										Delete
+									</button>
+								</td>
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+			</div>
 		{:else}
 			<p class="muted small none">None yet.</p>
 		{/if}

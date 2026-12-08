@@ -106,35 +106,37 @@
 {#if data.schedules.length === 0}
 	<p class="muted">No schedules for this month yet.</p>
 {:else}
-	<table>
-		<thead>
-			<tr>
-				<th>Name</th><th>Status</th><th>Created</th><th>Published</th><th>To history</th><th></th>
-			</tr>
-		</thead>
-		<tbody>
-			{#each data.schedules as s (s.id)}
+	<div class="table-scroll">
+		<table>
+			<thead>
 				<tr>
-					<td><a href="/schedules/{s.id}">{s.name ?? `Schedule #${s.id}`}</a></td>
-					<td>
-						<span
-							class="badge"
-							class:ok={s.status === 'Published'}
-							class:accent={s.status === 'History'}
-						>
-							{s.status}
-						</span>
-					</td>
-					<td>{when(s.createdAt)}</td>
-					<td>{s.publishedAt ? when(s.publishedAt) : ''}</td>
-					<td>{s.historyAt ? when(s.historyAt) : ''}</td>
-					<td>
-						<a href="/schedules/print?id={s.id}" target="_blank" rel="noopener">Print view</a>
-					</td>
+					<th>Name</th><th>Status</th><th>Created</th><th>Published</th><th>To history</th><th></th>
 				</tr>
-			{/each}
-		</tbody>
-	</table>
+			</thead>
+			<tbody>
+				{#each data.schedules as s (s.id)}
+					<tr>
+						<td><a href="/schedules/{s.id}">{s.name ?? `Schedule #${s.id}`}</a></td>
+						<td>
+							<span
+								class="badge"
+								class:ok={s.status === 'Published'}
+								class:accent={s.status === 'History'}
+							>
+								{s.status}
+							</span>
+						</td>
+						<td>{when(s.createdAt)}</td>
+						<td>{s.publishedAt ? when(s.publishedAt) : ''}</td>
+						<td>{s.historyAt ? when(s.historyAt) : ''}</td>
+						<td>
+							<a href="/schedules/print?id={s.id}" target="_blank" rel="noopener">Print view</a>
+						</td>
+					</tr>
+				{/each}
+			</tbody>
+		</table>
+	</div>
 {/if}
 
 <h2>Print several months</h2>
@@ -153,41 +155,43 @@
 
 {#if data.runs.length > 0}
 	<h2>Solver runs</h2>
-	<table class="small">
-		<thead>
-			<tr>
-				<th>Started</th><th>Result</th><th class="num">Score</th><th class="num">Time</th><th>
-					Schedule
-				</th>
-			</tr>
-		</thead>
-		<tbody>
-			{#each data.runs as run (run.id)}
+	<div class="table-scroll">
+		<table class="small">
+			<thead>
 				<tr>
-					<td>{when(run.startedAt)}</td>
-					<td>
-						<span
-							class="badge"
-							class:ok={run.status === 'Optimal'}
-							class:warn={run.status === 'Feasible' || run.status === 'Unknown'}
-							class:bad={run.status === 'Infeasible' || run.status === 'Invalid'}
-						>
-							{run.status === 'Optimal'
-								? 'Best possible'
-								: run.status === 'Feasible'
-									? 'Good (time limit)'
-									: run.status}
-						</span>
-					</td>
-					<td class="num">{run.objective ?? ''}</td>
-					<td class="num">{(run.wallMs / 1000).toFixed(1)} s</td>
-					<td>
-						{#if run.scheduleId}<a href="/schedules/{run.scheduleId}">#{run.scheduleId}</a>{/if}
-					</td>
+					<th>Started</th><th>Result</th><th class="num">Score</th><th class="num">Time</th><th>
+						Schedule
+					</th>
 				</tr>
-			{/each}
-		</tbody>
-	</table>
+			</thead>
+			<tbody>
+				{#each data.runs as run (run.id)}
+					<tr>
+						<td>{when(run.startedAt)}</td>
+						<td>
+							<span
+								class="badge"
+								class:ok={run.status === 'Optimal'}
+								class:warn={run.status === 'Feasible' || run.status === 'Unknown'}
+								class:bad={run.status === 'Infeasible' || run.status === 'Invalid'}
+							>
+								{run.status === 'Optimal'
+									? 'Best possible'
+									: run.status === 'Feasible'
+										? 'Good (time limit)'
+										: run.status}
+							</span>
+						</td>
+						<td class="num">{run.objective ?? ''}</td>
+						<td class="num">{(run.wallMs / 1000).toFixed(1)} s</td>
+						<td>
+							{#if run.scheduleId}<a href="/schedules/{run.scheduleId}">#{run.scheduleId}</a>{/if}
+						</td>
+					</tr>
+				{/each}
+			</tbody>
+		</table>
+	</div>
 {/if}
 
 <style>

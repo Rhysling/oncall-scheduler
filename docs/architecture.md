@@ -206,6 +206,18 @@ oncall-scheduler/
     - **Deleting** a snapshot runs `VACUUM` on admin.db so the space is given back.
     - **Access:** the Db page and `/api/db` are for Admins, like the rest. A download of admin.db contains everyone's password hashes.
 
+20. **Phones and tablets** (2026-12-08): the smallest screen designed for is an iPhone 12 Pro Max in portrait, 428 CSS px wide (about 745 px tall in Safari). There are two widths, 640px and 900px, and a touch rule.
+    - **Phone layouts** switch in script, not only in CSS, so just one version of a grid is rendered: `phone` in `web/src/lib/viewport.ts` is a Svelte `MediaQuery` for `max-width: 640px`. On a phone:
+      - **Date preferences** show one provider at a time. A "Show provider" picker (kept when the month changes), that provider's Forbidden/Avoid/Prefer/Must totals for the month, and a list of days, one full-width select each. A weekly rule is written under the day, since there's no hover. The list scrolls with the page: no inner scroll box to get trapped in, and a drag never lands on a cell. The "Set a range of dates" form starts folded; opening it fills in the provider being shown.
+      - **Facility preferences** show one provider at a time too: a row per facility with its select and "n of N can work here".
+      - **A schedule** shows a card per day with a row per facility (code, then the same provider select, Pin, cost badge and backup as the grid; the cell is one Svelte snippet, `slotCell`, used by both layouts).
+    - **Menu:** at 900px and under (tablets in portrait, phones) the header shows the brand and a Menu button; the links, your account and Sign out open in a panel under it, which closes on navigation or Escape.
+    - **Tables** sit in a `.table-scroll` box: a wide table scrolls sideways inside it and the page never does. A row's last cell, when it holds buttons (Edit, Delete…), stays pinned at the right edge; an inline edit form stays within the screen.
+    - **Touch:** on phones and touch screens (`pointer: coarse`), fields have 16px text, because iOS zooms the page into a field whose text is smaller, and buttons and fields are at least 2.5rem tall.
+    - **No hover:** anything only in a tooltip is also reachable by tap. The schedule's cost badge is a button that lists the cell's costs.
+    - **Tablets** get the desktop pages with the menu, finger-sized controls, the schedule's day column pinned while the grid scrolls, and the date grid's selects widened for 16px text. A tablet-specific layout is left for later.
+    - **Printable schedules** are unchanged: they are laid out for a letter page.
+
 ## 5. Solver model sketch
 
 Variables: `x[p,f,d] ∈ {0,1}`, true when provider p covers facility f on day d.
@@ -336,3 +348,12 @@ The "Planning: Database Snapshots and Restructuring" request: snapshots of oncal
 4. **Name of the new database:** `admin.db`.
 5. **Upload:** added. A file uploaded on the Db page becomes a snapshot, which replaces the `seed.db` procedure for later re-seeding.
 6. **A snapshot before migrations:** added, taken at startup when oncall.db has migrations to apply.
+
+## 12. Mobile UI: questions resolved (2026-12-08)
+
+The "Planning: Mobile UI" request: the app usable in phone browsers, down to an iPhone 12 Pro Max in portrait (landscape acceptable if needed), still professional, with as little sideways scrolling as possible; the date preferences grid in particular (titles always visible, no editing a cell by mistake while dragging, no getting trapped in the grid's scroll box). Questions raised, and the answers given:
+
+1. **What matters most on a phone:** viewing a schedule, entering date preferences and vacations, then editing a schedule slot. Rules, Settings, Db and Users are usable but not tailored.
+2. **Date preferences on a phone:** one provider at a time as a list of days (chosen over a month calendar with a pop-up picker).
+3. **Tablets:** covered by the menu and touch sizing now; a tablet layout later (decision 20).
+4. **Branch:** `feature/mobile-ui`, tested locally before merging to main.
