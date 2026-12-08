@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { api, call, messageOf } from '#lib/api/client.ts';
+	import SectionTabs from '#lib/components/SectionTabs.svelte';
 	import { shortDate } from '#lib/dates.ts';
 	import {
 		WEIGHT_GROUPS,
@@ -73,7 +74,8 @@
 	<title>Settings · OnCall Scheduler</title>
 </svelte:head>
 
-<h1>Settings</h1>
+<h1>Admin</h1>
+<SectionTabs section="Admin" />
 
 {#if error}<p class="error" role="alert">{error}</p>{/if}
 {#if message}<p class="saved" role="status">{message}</p>{/if}

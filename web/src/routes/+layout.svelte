@@ -14,9 +14,7 @@
 		{ href: '/holidays', label: 'Holidays' },
 		{ href: '/preferences/dates', label: 'Preferences', section: '/preferences' },
 		{ href: '/rules', label: 'Rules' },
-		{ href: '/settings', label: 'Settings' },
-		{ href: '/db', label: 'Db' },
-		{ href: '/users', label: 'Users' }
+		{ href: '/admin/settings', label: 'Admin', section: '/admin' }
 	];
 
 	// A call that gets 401 means the session expired: back to sign-in, then return here.

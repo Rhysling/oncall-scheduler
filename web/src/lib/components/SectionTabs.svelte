@@ -1,13 +1,24 @@
 <script lang="ts">
 	import { page } from '$app/state';
 
-	const tabs = [
-		{ href: '/preferences/dates', label: 'Dates' },
-		{ href: '/preferences/facilities', label: 'Facilities' }
-	];
+	/** The pages of one menu section, shown as tabs under its heading. */
+	const sections = {
+		Preferences: [
+			{ href: '/preferences/dates', label: 'Dates' },
+			{ href: '/preferences/facilities', label: 'Facilities' }
+		],
+		Admin: [
+			{ href: '/admin/settings', label: 'Settings' },
+			{ href: '/admin/db', label: 'Db' },
+			{ href: '/admin/users', label: 'Users' }
+		]
+	};
+
+	let { section }: { section: keyof typeof sections } = $props();
+	const tabs = $derived(sections[section]);
 </script>
 
-<nav class="tabs" aria-label="Preferences">
+<nav class="tabs" aria-label={section}>
 	{#each tabs as tab (tab.href)}
 		<a href={tab.href} aria-current={page.url.pathname === tab.href ? 'page' : undefined}>
 			{tab.label}

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { invalidate } from '$app/navigation';
 	import { api, call, describeError, messageOf, ApiError, type Snapshot } from '#lib/api/client.ts';
+	import SectionTabs from '#lib/components/SectionTabs.svelte';
 	import { formatSize } from '#lib/files.ts';
 	import type { PageProps } from './$types';
 
@@ -99,7 +100,8 @@
 	<title>Db · OnCall Scheduler</title>
 </svelte:head>
 
-<h1>Db</h1>
+<h1>Admin</h1>
+<SectionTabs section="Admin" />
 
 <p class="muted">
 	The scheduler’s data is in <strong>oncall.db</strong>. Users, passwords and the snapshots below

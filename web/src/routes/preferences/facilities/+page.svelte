@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { api, call, messageOf } from '#lib/api/client.ts';
-	import PreferenceTabs from '#lib/components/PreferenceTabs.svelte';
+	import SectionTabs from '#lib/components/SectionTabs.svelte';
 	import { shortDate, toIso } from '#lib/dates.ts';
 	import { FACILITY_DEFAULT, FACILITY_LEVELS } from '#lib/preferences.ts';
 	import { phone } from '#lib/viewport.ts';
@@ -81,7 +81,7 @@
 </svelte:head>
 
 <h1>Preferences</h1>
-<PreferenceTabs />
+<SectionTabs section="Preferences" />
 
 <p class="muted small">
 	How much each provider prefers each facility, from 1 (least) to 5 (most). The default is 3. Cannot

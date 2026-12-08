@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { goto, invalidate } from '$app/navigation';
 	import { api, call, messageOf } from '#lib/api/client.ts';
-	import PreferenceTabs from '#lib/components/PreferenceTabs.svelte';
+	import SectionTabs from '#lib/components/SectionTabs.svelte';
 	import {
 		addMonths,
 		dayLabel,
@@ -200,7 +200,7 @@
 </svelte:head>
 
 <h1>Preferences</h1>
-<PreferenceTabs />
+<SectionTabs section="Preferences" />
 
 <div class="row heading">
 	<button class="link nav" onclick={() => goMonth(-1)} aria-label="Previous month">‹</button>

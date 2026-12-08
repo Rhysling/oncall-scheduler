@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { invalidate } from '$app/navigation';
 	import { api, call, messageOf, type User, type UserRole } from '#lib/api/client.ts';
+	import SectionTabs from '#lib/components/SectionTabs.svelte';
 	import { formatPhone } from '#lib/phone.ts';
 	import type { PageProps } from './$types';
 
@@ -122,7 +123,8 @@
 	<title>Users · OnCall Scheduler</title>
 </svelte:head>
 
-<h1>Users</h1>
+<h1>Admin</h1>
+<SectionTabs section="Admin" />
 
 <p class="muted">
 	People who can sign in. An <strong>Admin</strong> can do everything; a <strong>Provider</strong>
