@@ -200,7 +200,7 @@
 									}}
 									disabled={busy}
 								>
-									Set password
+									Set&nbsp;pw
 								</button>
 							</div>
 						</td>
