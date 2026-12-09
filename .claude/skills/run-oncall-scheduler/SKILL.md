@@ -175,3 +175,10 @@ cd web && npm run check && npm test && npm run lint
   / `Dr Adams at North`), and a schedule shows `.day-cards` instead of the grid. At ≤900px the nav links are behind
   `click role=button:Menu`. A slot's options read `Dr Adams (at WST)` when that provider works elsewhere that day,
   so `select … Dr Adams` fails there: pick someone free.
+- **Edge's phone sizing is not an iPhone.** Every iPhone browser (Safari, Chrome, Firefox) is WebKit, and
+  some CSS that works in Edge/Chrome fails there (e.g. `position: sticky` on a `<td>` made `display: flex`).
+  To check, use Playwright's `webkit` (installed with `npx playwright install webkit` in the skill folder) in
+  a small script with `viewport: { width: 428, height: 926 }`. Don't use `devices['iPhone 12 Pro Max']` on
+  Windows: with display scaling, `innerWidth` reads 342 while the page lays out at 428, so screenshots are cropped
+  at the right edge. Even with the plain viewport, `innerWidth` reads 342; that comes from Windows display scaling,
+  not the app.

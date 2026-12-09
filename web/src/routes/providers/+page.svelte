@@ -155,7 +155,7 @@
 {#if error}<p class="error" role="alert">{error}</p>{/if}
 
 <div class="table-scroll">
-	<table>
+	<table class="sticky-first">
 		<thead>
 			<tr>
 				<th>Name</th><th>Short name</th><th>Balancing</th><th>FTE today</th><th>FTE periods</th><th>
@@ -242,9 +242,11 @@
 								</div>{:else}<span class="muted">none</span>{/each}
 						</td>
 						<td class="small">{p.notes ?? ''}</td>
-						<td class="row">
-							<button onclick={() => edit(p)} disabled={busy || editing !== null}>Edit</button>
-							<button class="danger" onclick={() => remove(p)} disabled={busy}>Delete</button>
+						<td>
+							<div class="row">
+								<button onclick={() => edit(p)} disabled={busy || editing !== null}>Edit</button>
+								<button class="danger" onclick={() => remove(p)} disabled={busy}>Delete</button>
+							</div>
 						</td>
 					</tr>
 				{/if}

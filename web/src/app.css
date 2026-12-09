@@ -131,7 +131,9 @@ td {
 }
 
 th {
-	background: #eef0f3;
+	/* Named so a sticky header cell (below) keeps the header colour. */
+	--cell-bg: #eef0f3;
+	background: var(--cell-bg);
 	font-weight: 600;
 }
 
@@ -279,13 +281,31 @@ label.field > :is(input, select, textarea) {
 	}
 }
 
-/* A row's action buttons (Edit, Delete…) stay in view at the right while the table scrolls. */
+/* A row's action buttons (Edit, Delete…) stay in view at the right while the table scrolls.
+   The sticky cell must stay a real table cell: Safari on iOS (and every iPhone browser, all WebKit)
+   won't stick a <td> made display: flex, so put the buttons in a <div class="row"> inside the cell.
+   A table marked sticky-last keeps its last column in view the same way, whatever the cell holds. */
 .table-scroll td:last-child:has(> button, > .row > button),
-.table-scroll td.row:last-child:has(button) {
+.table-scroll table.sticky-last > * > tr > :last-child:not([colspan]) {
 	position: sticky;
 	right: 0;
-	background: var(--surface);
-	box-shadow: -1px 0 0 var(--border);
+	background: var(--cell-bg, var(--surface));
+	/* Borders collapse half outside a cell, so the sticky cell draws its own on both sides. */
+	box-shadow:
+		-1px 0 0 var(--border),
+		1px 0 0 var(--border);
+}
+
+/* In a table marked sticky-first, the first column (names) stays in view at the left while the
+   table scrolls. Full-width rows (an inline edit form, "none yet") span every column and are left alone. */
+.table-scroll table.sticky-first > * > tr > :first-child:not([colspan]) {
+	position: sticky;
+	left: 0;
+	z-index: 1;
+	background: var(--cell-bg, var(--surface));
+	box-shadow:
+		1px 0 0 var(--border),
+		-1px 0 0 var(--border);
 }
 
 /* An inline edit form in a scrolling table stays on screen, not across the table's full width. */

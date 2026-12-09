@@ -107,7 +107,7 @@
 	<p class="muted">No schedules for this month yet.</p>
 {:else}
 	<div class="table-scroll">
-		<table>
+		<table class="sticky-first sticky-last">
 			<thead>
 				<tr>
 					<th>Name</th><th>Status</th><th>Created</th><th>Published</th><th>To history</th><th></th>
@@ -130,7 +130,14 @@
 						<td>{s.publishedAt ? when(s.publishedAt) : ''}</td>
 						<td>{s.historyAt ? when(s.historyAt) : ''}</td>
 						<td>
-							<a href="/schedules/print?id={s.id}" target="_blank" rel="noopener">Print view</a>
+							<div class="views">
+								<a href="/schedules/print?id={s.id}" target="_blank" rel="noopener">
+									<span class="long">Print view</span><span class="short">Cal</span>
+								</a>
+								<a href="/schedules/{s.id}/list">
+									<span class="long">List view</span><span class="short">List</span>
+								</a>
+							</div>
 						</td>
 					</tr>
 				{/each}
@@ -217,5 +224,27 @@
 
 	section p {
 		margin: 0.75rem 0 0;
+	}
+
+	/* A schedule's read-only views. Phones get the short labels; the hidden one isn't read out either. */
+	.views {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.25rem 0.75rem;
+		white-space: nowrap;
+	}
+
+	.views .short {
+		display: none;
+	}
+
+	@media (max-width: 640px) {
+		.views .long {
+			display: none;
+		}
+
+		.views .short {
+			display: inline;
+		}
 	}
 </style>

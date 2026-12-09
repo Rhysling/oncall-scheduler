@@ -137,7 +137,7 @@
 {#if notice}<p class="badge ok" role="status">{notice}</p>{/if}
 
 <div class="table-scroll">
-	<table>
+	<table class="sticky-first">
 		<thead>
 			<tr>
 				<th>Name</th><th>User name</th><th>Email</th><th>Cell phone</th><th>Role</th><th>
@@ -190,17 +190,19 @@
 									Inactive
 								</span>{/if}
 						</td>
-						<td class="row">
-							<button onclick={() => edit(u)} disabled={busy || editing !== null}>Edit</button>
-							<button
-								onclick={() => {
-									editing = null;
-									settingPassword = { id: u.id, name: u.name, password: '' };
-								}}
-								disabled={busy}
-							>
-								Set password
-							</button>
+						<td>
+							<div class="row">
+								<button onclick={() => edit(u)} disabled={busy || editing !== null}>Edit</button>
+								<button
+									onclick={() => {
+										editing = null;
+										settingPassword = { id: u.id, name: u.name, password: '' };
+									}}
+									disabled={busy}
+								>
+									Set password
+								</button>
+							</div>
 						</td>
 					</tr>
 					{#if settingPassword?.id === u.id}

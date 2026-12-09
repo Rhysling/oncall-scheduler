@@ -177,7 +177,7 @@
 {#if error}<p class="error" role="alert">{error}</p>{/if}
 
 <div class="table-scroll">
-	<table>
+	<table class="sticky-first">
 		<thead>
 			<tr><th>Name</th><th>Code</th><th>Open</th><th>Covered with</th><th>Notes</th><th></th></tr>
 		</thead>
@@ -219,9 +219,11 @@
 						<td>{activeText(f)}</td>
 						<td>{f.coveredWithId == null ? '' : (facilityName.get(f.coveredWithId) ?? '')}</td>
 						<td class="small">{f.notes ?? ''}</td>
-						<td class="row">
-							<button onclick={() => edit(f)} disabled={busy || editing !== null}>Edit</button>
-							<button class="danger" onclick={() => remove(f)} disabled={busy}>Delete</button>
+						<td>
+							<div class="row">
+								<button onclick={() => edit(f)} disabled={busy || editing !== null}>Edit</button>
+								<button class="danger" onclick={() => remove(f)} disabled={busy}>Delete</button>
+							</div>
 						</td>
 					</tr>
 				{/if}
