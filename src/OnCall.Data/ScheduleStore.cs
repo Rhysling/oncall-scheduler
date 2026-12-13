@@ -120,7 +120,9 @@ public sealed class ScheduleStore(Db db)
     /// it (see <see cref="ScheduleProblem.IsNoBalancingAllowed"/>). On a published or history schedule the change is
     /// audited, and <paramref name="changedBy"/> is required.
     /// A facility covered with this one (<see cref="Facility.CoveredWithId"/>) follows it: if its slot had the same
-    /// provider as this one, it gets the new provider too (or is removed with it), audited the same way.
+    /// provider as this one, it gets the new provider too (or is removed with it), audited the same way. This does
+    /// not apply on a history schedule (a Calendar), which is a record of what actually happened: each facility is
+    /// edited independently, even linked ones, since the two could really have been covered by different providers.
     /// </summary>
     public void SetProvider(int scheduleId, int facilityId, DateOnly date, int? providerId, string changedBy = "admin", string? reason = null)
     {
@@ -131,9 +133,12 @@ public sealed class ScheduleStore(Db db)
         var old = ProviderAt(s, scheduleId, facilityId, date);
         if (old == providerId) { s.Commit(); return; }
 
-        var linked = s.Scalar<long?>("SELECT id FROM facility WHERE covered_with_id = $f", ("$f", facilityId));
-        if (linked is not null && old is not null && ProviderAt(s, scheduleId, (int)linked, date) == old)
-            Set(s, schedule, (int)linked, date, old, providerId, changedBy, reason);
+        if (schedule.Status != ScheduleStatus.History)
+        {
+            var linked = s.Scalar<long?>("SELECT id FROM facility WHERE covered_with_id = $f", ("$f", facilityId));
+            if (linked is not null && old is not null && ProviderAt(s, scheduleId, (int)linked, date) == old)
+                Set(s, schedule, (int)linked, date, old, providerId, changedBy, reason);
+        }
         Set(s, schedule, facilityId, date, old, providerId, changedBy, reason);
         s.Commit();
     }

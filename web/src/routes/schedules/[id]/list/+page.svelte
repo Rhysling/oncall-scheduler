@@ -5,6 +5,11 @@
 	let { data }: PageProps = $props();
 
 	const schedule = $derived(data.detail.schedule);
+	/** A history month is shown as a "Calendar"; a draft or published month as a "schedule". */
+	const noun = $derived(schedule.status === 'History' ? 'Calendar' : 'schedule');
+	const defaultName = $derived(
+		`${schedule.status === 'History' ? 'Calendar' : 'Schedule'} #${schedule.id}`
+	);
 	const ym = $derived({ year: schedule.year, month: schedule.month });
 	const days = $derived(monthDays(ym.year, ym.month));
 	const providerName = $derived(new Map(data.providers.map((p) => [p.id, p.name])));
@@ -46,7 +51,7 @@
 </script>
 
 <svelte:head>
-	<title>{schedule.name ?? `Schedule #${schedule.id}`} · {monthName(ym)} · List</title>
+	<title>{schedule.name ?? defaultName} · {monthName(ym)} · List</title>
 </svelte:head>
 
 <p class="small"><a href="/schedules?month={formatYearMonth(ym)}">‹ {monthName(ym)}</a></p>
@@ -62,8 +67,8 @@
 	</span>
 </div>
 <p class="muted small">
-	{schedule.name ?? `Schedule #${schedule.id}`} · view only ·
-	<a href="/schedules/{schedule.id}">open the schedule</a> to make changes
+	{schedule.name ?? defaultName} · view only ·
+	<a href="/schedules/{schedule.id}">open the {noun}</a> to make changes
 </p>
 
 <ol class="day-cards">

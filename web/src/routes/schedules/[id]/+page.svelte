@@ -46,6 +46,9 @@
 	const isPublished = $derived(schedule.status === 'Published');
 	/** A record of past coverage: not scored against the current rules, no pins, no re-solve. */
 	const isHistory = $derived(schedule.status === 'History');
+	/** A history month is shown as a "Calendar"; a draft or published month as a "schedule". */
+	const Noun = $derived(isHistory ? 'Calendar' : 'Schedule');
+	const defaultName = $derived(`${Noun} #${schedule.id}`);
 	/** Published or history: the month's schedule of record, and every change is audited. */
 	const isOfRecord = $derived(schedule.status !== 'Draft');
 	/** The current month or earlier: a published schedule for it can be moved to history. */
@@ -352,7 +355,7 @@
 </script>
 
 <svelte:head>
-	<title>{schedule.name ?? `Schedule #${schedule.id}`} · {monthName(ym)}</title>
+	<title>{schedule.name ?? defaultName} · {monthName(ym)}</title>
 </svelte:head>
 
 <p class="small"><a href="/schedules?month={formatYearMonth(ym)}">‹ {monthName(ym)}</a></p>
@@ -360,13 +363,13 @@
 <div class="row title">
 	{#if renaming}
 		<form class="row" onsubmit={saveName}>
-			<label class="visually-hidden" for="name">Schedule name</label>
-			<input id="name" bind:value={newName} placeholder="Schedule #{schedule.id}" />
+			<label class="visually-hidden" for="name">{Noun} name</label>
+			<input id="name" bind:value={newName} placeholder={defaultName} />
 			<button type="submit" disabled={busy}>Save</button>
 			<button type="button" onclick={() => (renaming = false)}>Cancel</button>
 		</form>
 	{:else}
-		<h1>{schedule.name ?? `Schedule #${schedule.id}`}</h1>
+		<h1>{schedule.name ?? defaultName}</h1>
 		<button class="link small" onclick={startRename}>Rename</button>
 	{/if}
 	<span class="badge" class:ok={isPublished} class:accent={isHistory}>{schedule.status}</span>
@@ -420,8 +423,8 @@
 {#if isOfRecord}
 	<p class="notice small row">
 		{#if isHistory}
-			This schedule is history: a record of past coverage, not checked against the current rules.
-			Changes are recorded in the audit trail.
+			This is a Calendar: a record of past coverage, not checked against the current rules. Changes
+			are recorded in the audit trail.
 		{:else}
 			This schedule is published. Changes are recorded in the audit trail.
 		{/if}

@@ -95,7 +95,7 @@
 		{#if published}This month already has a published schedule; a new draft won't replace it.{/if}
 		{#if history}
 			This month is recorded as history, so it can't get a new draft. Edit
-			<a href="/schedules/{history.id}">the history schedule</a> instead.
+			<a href="/schedules/{history.id}">the Calendar</a> instead.
 		{/if}
 	</p>
 	{#if error}<p class="error" role="alert">{error}</p>{/if}
@@ -116,7 +116,11 @@
 			<tbody>
 				{#each data.schedules as s (s.id)}
 					<tr>
-						<td><a href="/schedules/{s.id}">{s.name ?? `Schedule #${s.id}`}</a></td>
+						<td>
+							<a href="/schedules/{s.id}">
+								{s.name ?? `${s.status === 'History' ? 'Calendar' : 'Schedule'} #${s.id}`}
+							</a>
+						</td>
 						<td>
 							<span
 								class="badge"
@@ -156,7 +160,7 @@
 	</label>
 	<button type="submit">Open print view</button>
 	<span class="muted small">
-		The published or history schedule of each month, one page per month. Drafts are left out.
+		The published schedule or Calendar of each month, one page per month. Drafts are left out.
 	</span>
 </form>
 

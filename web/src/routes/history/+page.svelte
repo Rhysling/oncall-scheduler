@@ -97,7 +97,7 @@
 		<table class="small">
 			<thead>
 				<tr>
-					<th>Month</th><th>History schedule</th><th class="num">Rows added</th><th>
+					<th>Month</th><th>Calendar</th><th class="num">Rows added</th><th>
 						Still missing a provider
 					</th>
 				</tr>

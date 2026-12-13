@@ -66,13 +66,13 @@
 	</span>
 	{#if data.skipped.length > 0}
 		<p class="muted small">
-			No published or history schedule, so not printed: {data.skipped.map(monthName).join(', ')}.
+			No published schedule or Calendar, so not printed: {data.skipped.map(monthName).join(', ')}.
 		</p>
 	{/if}
 </div>
 
 {#if pages.length === 0}
-	<p class="muted">Nothing to print: none of these months has a published or history schedule.</p>
+	<p class="muted">Nothing to print: none of these months has a published schedule or Calendar.</p>
 {/if}
 
 {#each pages as p (p.schedule.id)}

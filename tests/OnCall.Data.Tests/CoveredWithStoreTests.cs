@@ -56,4 +56,22 @@ public class CoveredWithStoreTests
         t.Schedules.SetProvider(id, host, Feb1, null);
         Assert.DoesNotContain(t.Schedules.Get(id)!.Slots, s => s.Date == Feb1);
     }
+
+    [Fact]
+    public void A_linked_slot_does_not_follow_its_host_on_a_history_schedule()
+    {
+        // A history schedule (a Calendar) is a record of what happened, so each facility is edited independently.
+        using var t = new TestDb();
+        var host = t.Reference.AddFacility("Host", "HST");
+        var linked = t.Reference.AddFacility("Linked", "LNK", coveredWithId: host);
+        var (a, b) = (t.Reference.AddProvider("Alpha", "ALP"), t.Reference.AddProvider("Bravo", "BRA"));
+        var jan10 = new DateOnly(2026, 1, 10);
+        var id = t.Schedules.ImportHistory([new Assignment(host, jan10, a), new Assignment(linked, jan10, a)]).Single().ScheduleId;
+
+        t.Schedules.SetProvider(id, host, jan10, b, "admin", "correction");
+
+        var slots = t.Schedules.Get(id)!.Slots.ToDictionary(s => (s.FacilityId, s.Date), s => s.ProviderId);
+        Assert.Equal(b, slots[(host, jan10)]);   // the host changed
+        Assert.Equal(a, slots[(linked, jan10)]); // the linked facility did not follow
+    }
 }
