@@ -16,6 +16,29 @@
 
 	let { data }: PageProps = $props();
 
+	/**
+	 * Caps the grid's height so it ends at the bottom of the window when the page is scrolled to the
+	 * top, keeping its horizontal scroll bar in view. Measured from where the grid starts, so notices
+	 * above it (solve outcome, re-solve reason) are allowed for; re-measured when anything resizes.
+	 */
+	function fitToWindow(node: HTMLElement) {
+		const fit = () => {
+			const top = node.getBoundingClientRect().top + window.scrollY;
+			const room = window.innerHeight - top - 16;
+			node.style.maxHeight = `${Math.max(room, 320)}px`;
+		};
+		fit();
+		const observer = new ResizeObserver(fit);
+		observer.observe(document.body);
+		window.addEventListener('resize', fit);
+		return {
+			destroy() {
+				observer.disconnect();
+				window.removeEventListener('resize', fit);
+			}
+		};
+	}
+
 	// The schedule as last returned by the API; every edit replaces it with the re-scored version.
 	let detail: ScheduleDetail = $derived(data.detail);
 	const schedule = $derived(detail.schedule);
@@ -526,7 +549,7 @@
 			</ol>
 		{/key}
 	{:else}
-		<div class="grid-wrap">
+		<div class="grid-wrap" use:fitToWindow>
 			{#key gridVersion}
 				<table class="grid">
 					<thead>
@@ -720,8 +743,22 @@
 		}
 	}
 
+	/* Scrolls both ways inside a height set by fitToWindow, so the sideways scroll bar stays on screen. */
 	.grid-wrap {
-		overflow-x: auto;
+		overflow: auto;
+	}
+
+	/* The facility names stay in view while the grid scrolls down. */
+	.grid thead th {
+		position: sticky;
+		top: 0;
+		z-index: 2;
+		/* Borders collapse half outside a cell, so the sticky header draws its own bottom edge. */
+		box-shadow: 0 1px 0 var(--border);
+	}
+
+	.grid thead th:first-child {
+		z-index: 3;
 	}
 
 	.grid th,
@@ -734,6 +771,9 @@
 	.grid thead th:first-child {
 		position: sticky;
 		left: 0;
+	}
+
+	.grid .day {
 		z-index: 1;
 	}
 
