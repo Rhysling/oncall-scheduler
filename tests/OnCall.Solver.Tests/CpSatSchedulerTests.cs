@@ -10,7 +10,15 @@ public class CpSatSchedulerTests
     private static readonly SolverOptions Options = new(TimeLimitSeconds: 20);
     private static readonly DateOnly Feb1 = new(2027, 2, 1);
 
-    /// <summary>The key property: the solver's objective equals the Evaluator's score of the solver's own output.</summary>
+    /// <summary>
+    /// The key property: the solver's objective equals the Evaluator's score of the solver's own output.
+    ///
+    /// Known issue: the largest case (seed 5, 15×5) is intermittently flaky under CPU load. xUnit runs the solver
+    /// test classes in parallel and each solve uses 8 workers, so when the machine is oversubscribed that case can
+    /// exceed the 20 s limit and return <see cref="SolveStatus.Feasible"/>, tripping the status assertion at ~20 s.
+    /// It is a time-limit timeout, not a correctness bug (the objective still matches the score); run in isolation
+    /// it solves in a few seconds and passes. Rerun if it fails as part of a loaded suite.
+    /// </summary>
     [Theory]
     [InlineData(1, 2027, 1, 8, 3)]
     [InlineData(2, 2027, 2, 8, 3)]

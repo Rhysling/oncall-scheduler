@@ -114,9 +114,9 @@ public class BalancingTests
     }
 
     [Fact]
-    public void A_provider_who_has_left_is_not_counted_as_the_largest_deviation()
+    public void A_provider_gone_for_good_is_left_out_of_balancing()
     {
-        // Charlie left at the end of January after working all of it; Alpha and Bravo alternate in February.
+        // Charlie worked all of January at full time, then left for good; Alpha and Bravo alternate in February.
         var jan = Enumerable.Range(1, 31).Select(d => new Assignment(10, new DateOnly(2027, 1, d), 3)).ToList();
         var p = new ScheduleProblem
         {
@@ -128,12 +128,65 @@ public class BalancingTests
             History = jan,
             HistoryStartsOn = new(2027, 1, 1),
         };
-        var r = Evaluator.Evaluate(p, Alternating(p));
+        Assert.True(p.IsDeparting(3));
+        Assert.False(p.IsDeparting(1)); // no FTE periods → always active
 
+        var r = Evaluator.Evaluate(p, Alternating(p));
+        // Charlie is not balanced at all: no rolling item names them, as a deviation or as the largest.
+        Assert.DoesNotContain(r.Costs.Where(c => c.Rule == Rules.BalanceTotalRolling), c => c.ProviderId == 3);
+        // With Charlie's surplus gone, Alpha and Bravo alternate evenly, so nothing is left to balance.
+        Assert.False(r.CostByRule.ContainsKey(Rules.BalanceTotalRolling));
+    }
+
+    [Fact]
+    public void A_provider_away_this_month_but_returning_is_still_balanced()
+    {
+        // Charlie worked all January, is away in February, returns in March: still balanced, but not the largest.
+        var jan = Enumerable.Range(1, 31).Select(d => new Assignment(10, new DateOnly(2027, 1, d), 3)).ToList();
+        var p = new ScheduleProblem
+        {
+            Year = 2027,
+            Month = 2,
+            Providers = [new(1, "Alpha", "ALP"), new(2, "Bravo", "BRA"), new(3, "Charlie", "CHA")],
+            Facilities = [new(10, "North", "NOR")],
+            FtePeriods =
+            [
+                new FtePeriod(3, new(2026, 1, 1), new(2027, 1, 31), 100),
+                new FtePeriod(3, new(2027, 3, 1), null, 100),
+            ],
+            History = jan,
+            HistoryStartsOn = new(2027, 1, 1),
+        };
+        Assert.False(p.IsDeparting(3));
+
+        var r = Evaluator.Evaluate(p, Alternating(p));
         var rolling = r.Costs.Where(c => c.Rule == Rules.BalanceTotalRolling).ToList();
         Assert.Contains(rolling, c => c.ProviderId == 3 && !c.Description.StartsWith("Largest")); // still scored
         var largest = Assert.Single(rolling, c => c.Description.StartsWith("Largest"));
-        Assert.NotEqual(3, largest.ProviderId);
+        Assert.NotEqual(3, largest.ProviderId); // but their frozen deviation is not the extra push
+    }
+
+    [Fact]
+    public void A_provider_leaving_mid_month_is_departing_and_gets_no_share()
+    {
+        // Takagi-style: a heavy history, but their FTE ends on the 12th of the scheduled month with no return.
+        var dec = Enumerable.Range(1, 31).Select(d => new Assignment(10, new DateOnly(2026, 12, d), 2)).ToList();
+        var p = new ScheduleProblem
+        {
+            Year = 2027,
+            Month = 1,
+            Providers = [new(1, "Alpha", "ALP"), new(2, "Takagi", "TAK")],
+            Facilities = [new(10, "North", "NOR")],
+            FtePeriods = [new FtePeriod(2, new(2026, 1, 1), new(2027, 1, 12), 100)],
+            History = dec,
+            HistoryStartsOn = new(2026, 12, 1),
+        };
+        Assert.True(p.IsDeparting(2));
+
+        // The rolling window shares out among Alpha only; Takagi has no target and their history is not counted.
+        var targets = Balancing.Targets(p, Rule(p, Rules.BalanceTotalRolling), []);
+        Assert.Contains(targets, t => t.ProviderId == 1);
+        Assert.DoesNotContain(targets, t => t.ProviderId == 2);
     }
 
     [Fact]

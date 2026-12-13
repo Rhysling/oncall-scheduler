@@ -238,6 +238,26 @@ public sealed class ScheduleProblem
     public IEnumerable<Provider> BalancedProviders => Providers.Where(p => !p.NoBalancing);
 
     /// <summary>
+    /// A departing provider: their FTE stops during or before this month and no period reaches the month after it,
+    /// so as far as this month can see they are leaving for good. They are left out of balancing (see
+    /// <see cref="Scoring.Balancing"/>): there is no point sharing days fairly with someone who is going, and a
+    /// surplus they built up in the window before leaving can no longer be worked off, so counting it only inflates
+    /// the score and distorts the balance among the providers who remain. Not departing, so still balanced: a
+    /// provider active for the whole month, and one who is away this month but has a period on or after next month
+    /// (on leave and returning) — balancing resumes when they come back. A provider with no FTE periods is always
+    /// active and never departing.
+    /// </summary>
+    public bool IsDeparting(int providerId)
+    {
+        _fteByProvider ??= FtePeriods.ToLookup(x => x.ProviderId);
+        var periods = _fteByProvider[providerId];
+        if (!periods.Any()) return false;
+        var nextMonth = FirstDay.AddMonths(1);
+        if (periods.Any(p => p.FtePercent > 0 && (p.To is null || p.To >= nextMonth))) return false;
+        return Days.Any(d => !IsActive(providerId, d));
+    }
+
+    /// <summary>
     /// A rule gives the slot a negative preference: the date is Avoid, Avoid strongly or Forbidden, or the facility
     /// is below the default (2, 1 or Cannot). Date preferences include day-of-week rules.
     /// </summary>

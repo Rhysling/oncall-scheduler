@@ -40,13 +40,20 @@ public sealed record BalanceRow(int ProviderId, int Count, int TargetTenths, int
 /// they cover this month are taken out of the total. The solver places them first, so by the time it balances
 /// the rest, that total is fixed again.
 ///
+/// Departing providers (<see cref="ScheduleProblem.IsDeparting"/>) are left out of the share and the deviations
+/// too: their history in the window is not counted and they get no target. The slots they still cover this month
+/// are not taken out of the total, so the remaining providers' shares are their fair share of the whole month as
+/// if the departing provider weren't there; because a departing provider carries no deviation cost either way,
+/// the solver simply has no reason to prefer or avoid giving them days.
+///
 /// Linked facilities (<see cref="Facility.CoveredWithId"/>) are left out altogether, in history too: a balanced
 /// provider covers one only together with its host, so a day covering both counts once, through the host.
 ///
-/// Cost of a rule = weight × (sum of all providers' deviations + the largest deviation), in tenths of a day.
-/// The largest is taken over providers active this month only (<see cref="CountsForLargest"/>): a provider who has
-/// left still has a deviation from history in the window, but nothing this month can change it, and as the largest
-/// it would take the extra push away from the providers still working.
+/// Cost of a rule = weight × (sum of all balanced providers' deviations + the largest deviation), in tenths of a day.
+/// The largest is taken over providers active this month only (<see cref="CountsForLargest"/>): a provider away this
+/// month but returning later is still balanced, yet has a deviation from history that nothing this month can change,
+/// and as the largest it would take the extra push away from the providers working now. (A provider gone for good is
+/// not balanced at all — see <see cref="ScheduleProblem.IsDeparting"/>.)
 /// </summary>
 public static class Balancing
 {
@@ -90,7 +97,7 @@ public static class Balancing
             .Where(d => Matches(problem, rule.Filter, d))
             .ToList();
 
-        var balanced = problem.BalancedProviders.ToList();
+        var balanced = problem.BalancedProviders.Where(p => !problem.IsDeparting(p.Id)).ToList();
         var fteDays = balanced.ToDictionary(p => p.Id, p => (long)windowDays.Sum(d => problem.FteOn(p.Id, d)));
         var totalFteDays = fteDays.Values.Sum();
         if (totalFteDays == 0) return [];
