@@ -27,6 +27,10 @@
 	let menuOpen = $state(false);
 	afterNavigate(() => (menuOpen = false));
 
+	/** The printable schedules open in their own window, laid out for a letter page: no header or footer. */
+	const isPrint = $derived(page.url.pathname.startsWith('/schedules/print'));
+	const year = new Date().getFullYear();
+
 	async function logout() {
 		await api.POST('/api/auth/logout');
 		await invalidate('app:session');
@@ -39,50 +43,80 @@
 	<title>OnCall Scheduler</title>
 </svelte:head>
 
-<!-- The printable schedules open in their own window: no navigation there. -->
-{#if data.user && !page.url.pathname.startsWith('/schedules/print')}
-	<header class:open={menuOpen}>
-		<a class="brand" href="/">OnCall Scheduler</a>
-		<button
-			class="menu-button"
-			aria-expanded={menuOpen}
-			aria-controls="menu"
-			onclick={() => (menuOpen = !menuOpen)}
-		>
-			{menuOpen ? 'Close' : 'Menu'}
-		</button>
-		<div class="menu" id="menu">
-			<nav aria-label="Main">
-				{#each data.isAdmin ? links : [] as link (link.href)}
+<div class="page">
+	<!-- The printable schedules open in their own window: no navigation there. -->
+	{#if data.user && !isPrint}
+		<header class:open={menuOpen}>
+			<a class="brand" href="/">OnCall Scheduler</a>
+			<button
+				class="menu-button"
+				aria-expanded={menuOpen}
+				aria-controls="menu"
+				onclick={() => (menuOpen = !menuOpen)}
+			>
+				{menuOpen ? 'Close' : 'Menu'}
+			</button>
+			<div class="menu" id="menu">
+				<nav aria-label="Main">
+					{#each data.isAdmin ? links : [] as link (link.href)}
+						<a
+							href={link.href}
+							aria-current={page.url.pathname.startsWith(link.section ?? link.href)
+								? 'page'
+								: undefined}
+						>
+							{link.label}
+						</a>
+					{/each}
+				</nav>
+				<span class="user">
 					<a
-						href={link.href}
-						aria-current={page.url.pathname.startsWith(link.section ?? link.href)
-							? 'page'
-							: undefined}
+						href="/account"
+						title="Your account"
+						aria-current={page.url.pathname === '/account' ? 'page' : undefined}
 					>
-						{link.label}
+						{data.user.name}
 					</a>
-				{/each}
-			</nav>
-			<span class="user">
-				<a
-					href="/account"
-					title="Your account"
-					aria-current={page.url.pathname === '/account' ? 'page' : undefined}
-				>
-					{data.user.name}
-				</a>
-				<button class="link" onclick={logout}>Sign out</button>
-			</span>
-		</div>
-	</header>
-{/if}
+					<button class="link" onclick={logout}>Sign out</button>
+				</span>
+			</div>
+		</header>
+	{/if}
 
-<main>
-	{@render children()}
-</main>
+	<main>
+		{@render children()}
+	</main>
+
+	{#if !isPrint}
+		<footer>&copy;{year} Comprehensive Spine Surgery, LLC</footer>
+	{/if}
+</div>
 
 <style>
+	/* Header, content, footer: the footer follows the content, and sits at the bottom of the window when the
+	   content is short. */
+	.page {
+		display: flex;
+		flex-direction: column;
+		min-height: 100vh;
+		min-height: 100dvh;
+	}
+
+	main {
+		flex: 1 0 auto;
+	}
+
+	footer {
+		margin-top: 2rem;
+		padding: 0.9rem 1.25rem calc(0.9rem + env(safe-area-inset-bottom));
+		background: var(--surface);
+		border-top: 1px solid var(--border);
+		color: var(--muted);
+		font-size: 0.85rem;
+		text-align: center;
+		letter-spacing: 0.01em;
+	}
+
 	header {
 		display: flex;
 		align-items: center;
