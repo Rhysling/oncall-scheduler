@@ -14,7 +14,11 @@ const apiUrl = process.env.ONCALL_API_URL ?? 'http://localhost:5293';
 function gitCommit(): string {
 	try {
 		const sha = execSync('git rev-parse --short HEAD', { encoding: 'utf8' }).trim();
-		const dirty = execSync('git status --porcelain -- src web deploy Dockerfile OnCallScheduler.slnx', { cwd: fileURLToPath(new URL('..', import.meta.url)), encoding: 'utf8' }).trim() !== '';
+		const dirty =
+			execSync('git status --porcelain -- src web deploy Dockerfile OnCallScheduler.slnx', {
+				cwd: fileURLToPath(new URL('..', import.meta.url)),
+				encoding: 'utf8'
+			}).trim() !== '';
 		return dirty ? `${sha}*` : sha;
 	} catch {
 		return '';

@@ -12,4 +12,7 @@ $commit = (git -C $PSScriptRoot rev-parse --short HEAD).Trim()
 if (git -C $PSScriptRoot status --porcelain -- src web deploy Dockerfile OnCallScheduler.slnx) { $commit = "$commit*" }
 
 Write-Host "Deploying $version ($commit)"
+# fly writes progress to stderr, which Windows PowerShell 5.1 would turn into a terminating error under 'Stop'.
+$ErrorActionPreference = 'Continue'
 fly deploy --app $app --build-arg "APP_VERSION=$version" --build-arg "APP_COMMIT=$commit" @args
+exit $LASTEXITCODE
