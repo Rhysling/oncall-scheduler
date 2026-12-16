@@ -123,6 +123,7 @@ public sealed class ScheduleStore(Db db)
     /// provider as this one, it gets the new provider too (or is removed with it), audited the same way. This does
     /// not apply on a history schedule (a Calendar), which is a record of what actually happened: each facility is
     /// edited independently, even linked ones, since the two could really have been covered by different providers.
+    /// On weekend days, weekend-covered facilities follow their partners too (<see cref="FollowOnWeekend"/>).
     /// </summary>
     public void SetProvider(int scheduleId, int facilityId, DateOnly date, int? providerId, string changedBy = "admin", string? reason = null)
     {
@@ -138,10 +139,52 @@ public sealed class ScheduleStore(Db db)
             var linked = s.Scalar<long?>("SELECT id FROM facility WHERE covered_with_id = $f", ("$f", facilityId));
             if (linked is not null && old is not null && ProviderAt(s, scheduleId, (int)linked, date) == old)
                 Set(s, schedule, (int)linked, date, old, providerId, changedBy, reason);
+            if (CalendarRules.IsWeekend(date)) FollowOnWeekend(s, schedule, facilityId, date, old, providerId, changedBy, reason);
         }
         Set(s, schedule, facilityId, date, old, providerId, changedBy, reason);
         s.Commit();
     }
+
+    /// <summary>
+    /// The weekend-covered facilities' part of <see cref="SetProvider"/> (<see cref="Facility.WeekendWithId"/>), on a
+    /// weekend day, when facility <paramref name="facilityId"/> goes from <paramref name="old"/> to
+    /// <paramref name="providerId"/>:
+    /// <list type="bullet">
+    /// <item>a weekend-covered facility it is the weekend-with or fallback facility of follows it, if it had the same
+    /// provider;</item>
+    /// <item>when it is the facility linked to a weekend-with facility F, and it gets a no-balancing provider other than
+    /// F's, the weekend-covered facility moves to F's provider (F's provider is now free to take it), unless a
+    /// no-balancing provider covers it.</item>
+    /// </list>
+    /// The reverse (the linked facility back to F's provider) is left alone: the provider then has three facilities,
+    /// which the score reports, and the user picks the weekend-covered facility's provider or re-solves.
+    /// </summary>
+    private static void FollowOnWeekend(DbSession s, ScheduleRow schedule, int facilityId, DateOnly date, int? old, int? providerId,
+        string changedBy, string? reason)
+    {
+        var scheduleId = schedule.Id;
+        if (old is not null)
+        {
+            var followers = s.Query("SELECT id FROM facility WHERE weekend_with_id = $f OR weekend_fallback_id = $f",
+                r => r.Int("id"), ("$f", facilityId));
+            foreach (var w in followers)
+                if (ProviderAt(s, scheduleId, w, date) == old)
+                    Set(s, schedule, w, date, old, providerId, changedBy, reason);
+        }
+
+        if (providerId is null || !IsNoBalancing(s, providerId.Value)) return;
+        var host = (int?)s.Scalar<long?>("SELECT covered_with_id FROM facility WHERE id = $f", ("$f", facilityId));
+        if (host is null || ProviderAt(s, scheduleId, host.Value, date) is not { } atHost || atHost == providerId) return;
+        var weekendCovered = s.Query("SELECT id FROM facility WHERE weekend_with_id = $h", r => r.Int("id"), ("$h", host.Value));
+        foreach (var w in weekendCovered)
+        {
+            if (ProviderAt(s, scheduleId, w, date) is not { } atW || atW == atHost || IsNoBalancing(s, atW)) continue;
+            Set(s, schedule, w, date, atW, atHost, changedBy, reason);
+        }
+    }
+
+    private static bool IsNoBalancing(DbSession s, int providerId) =>
+        s.Scalar<long?>("SELECT no_balancing FROM provider WHERE id = $p", ("$p", providerId)) == 1;
 
     private static int? ProviderAt(DbSession s, int scheduleId, int facilityId, DateOnly date) =>
         (int?)s.Scalar<long?>("SELECT provider_id FROM schedule_assignment WHERE schedule_id = $s AND facility_id = $f AND date = $d",

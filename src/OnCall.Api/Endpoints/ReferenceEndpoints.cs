@@ -15,7 +15,17 @@ public sealed record ProviderInput(string Name, string ShortName, string? Notes,
 /// The facility this one is covered with: on days no no-balancing provider covers it, the provider covering that
 /// facility covers both. Omitted = none. One level only, and a facility can have only one facility covered with it.
 /// </param>
-public sealed record FacilityInput(string Name, string Code, DateOnly? ActiveFrom, DateOnly? ActiveTo, string? Notes, int? CoveredWithId = null);
+/// <param name="WeekendWithId">
+/// The facility this one is covered with on weekend days (Fri–Sun): unless a no-balancing provider covers this one, the
+/// provider at that facility covers both, except on days that provider covers the facility covered with theirs.
+/// Omitted = none.
+/// </param>
+/// <param name="WeekendFallbackId">
+/// On a weekend day the <paramref name="WeekendWithId"/> facility is closed or has a no-balancing provider not allowed
+/// here, the provider at this facility covers both instead. Omitted = none; needs <paramref name="WeekendWithId"/>.
+/// </param>
+public sealed record FacilityInput(string Name, string Code, DateOnly? ActiveFrom, DateOnly? ActiveTo, string? Notes, int? CoveredWithId = null,
+    int? WeekendWithId = null, int? WeekendFallbackId = null);
 public sealed record FtePeriodDto(DateOnly From, DateOnly? To, int FtePercent);
 public sealed record HolidayInput(string Name);
 public sealed record ClosureInput(string? Reason);
@@ -55,12 +65,12 @@ public static class ReferenceEndpoints
         facilities.MapGet("/", (ReferenceStore s) => TypedResults.Ok(s.Facilities())).WithName("ListFacilities");
         facilities.MapPost("/", (FacilityInput input, ReferenceStore s) =>
         {
-            var id = s.AddFacility(input.Name, input.Code, input.ActiveFrom, input.ActiveTo, input.Notes, input.CoveredWithId);
+            var id = s.AddFacility(input.Name, input.Code, input.ActiveFrom, input.ActiveTo, input.Notes, input.CoveredWithId, input.WeekendWithId, input.WeekendFallbackId);
             return TypedResults.Created($"/api/facilities/{id}", s.Facilities().Single(f => f.Id == id));
         }).WithName("AddFacility");
         facilities.MapPut("/{id:int}", (int id, FacilityInput input, ReferenceStore s) =>
         {
-            s.UpdateFacility(new FacilityRow(id, input.Name, input.Code, input.ActiveFrom, input.ActiveTo, input.Notes, input.CoveredWithId));
+            s.UpdateFacility(new FacilityRow(id, input.Name, input.Code, input.ActiveFrom, input.ActiveTo, input.Notes, input.CoveredWithId, input.WeekendWithId, input.WeekendFallbackId));
             return TypedResults.NoContent();
         }).WithName("UpdateFacility");
         facilities.MapDelete("/{id:int}", (int id, ReferenceStore s) => { s.DeleteFacility(id); return TypedResults.NoContent(); })

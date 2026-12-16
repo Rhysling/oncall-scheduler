@@ -6,7 +6,7 @@
   },
   "servers": [
     {
-      "url": "http://localhost:5293"
+      "url": "http://localhost:5399"
     }
   ],
   "paths": {
@@ -2314,7 +2314,8 @@
           "MonthlyLimit",
           "Pinned",
           "NoBalancing",
-          "CoveredWith"
+          "CoveredWith",
+          "WeekendCoveredWith"
         ]
       },
       "CostItem": {
@@ -2565,6 +2566,20 @@
               "integer"
             ],
             "format": "int32"
+          },
+          "weekendWithId": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "weekendFallbackId": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
           }
         }
       },
@@ -2640,6 +2655,20 @@
             ]
           },
           "coveredWithId": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "weekendWithId": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "weekendFallbackId": {
             "type": [
               "null",
               "integer"

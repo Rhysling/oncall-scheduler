@@ -4,6 +4,7 @@
 	import SolveOutcomeView from '#lib/components/SolveOutcomeView.svelte';
 	import { phone } from '#lib/viewport.ts';
 	import { ruleLabel } from '#lib/rules.ts';
+	import { partnersOf, viaPartner } from '#lib/partners.ts';
 	import {
 		dayLabel,
 		formatYearMonth,
@@ -120,18 +121,26 @@
 	const noBalancing = $derived(data.providers.filter((p) => p.noBalancing));
 
 	/**
-	 * Where each provider works each day, to label the choices in a cell. On a day covering a facility and the
-	 * one covered with it, the host facility (the linked one counts through it).
+	 * Where each provider works each day, to label the choices in a cell. On a day covering a facility together
+	 * with a partner (the one it is covered with, or on weekends the one it is covered with on weekends or its
+	 * fallback), the partner: the day counts through it.
 	 */
 	const workingAt = $derived.by(() => {
 		const map = new Map<string, number>();
 		for (const s of detail.slots) {
 			const key = `${s.providerId}|${s.date}`;
-			if (!map.has(key) || facilityById.get(s.facilityId)?.coveredWithId == null)
+			if (!map.has(key) || partnersOf(facilityById.get(s.facilityId), s.date).length === 0)
 				map.set(key, s.facilityId);
 		}
 		return map;
 	});
+
+	/** For a weekend-covered facility: the partner facility whose provider also covers it that day, if any. */
+	function weekendVia(f: (typeof facilities)[number], date: string, providerId: number) {
+		if (f.coveredWithId != null) return undefined; // shown by the covered-with marker
+		const via = viaPartner(f, date, providerId, (id) => slots.get(`${id}|${date}`)?.providerId);
+		return via == null ? undefined : facilityById.get(via);
+	}
 
 	/** For a facility covered with another on a date: the provider at that other facility, if any. */
 	function hostProvider(facilityId: number, date: string): number | undefined {
@@ -440,6 +449,7 @@
 	{@const cost = cellCosts.get(`${f.id}|${date}`)}
 	{@const host = f.coveredWithId == null ? undefined : facilityById.get(f.coveredWithId)}
 	{@const withHost = hostProvider(f.id, date)}
+	{@const via = slot ? weekendVia(f, date, slot.providerId) : undefined}
 	{#if closed && !slot}
 		<span class="muted small">{closed}</span>
 	{:else}
@@ -480,6 +490,10 @@
 			{#if host && slot && slot.providerId === withHost}
 				<span class="via small muted" title="Covered with {host.name}">
 					via {host.code}
+				</span>
+			{:else if via}
+				<span class="via small muted" title="Covered together with {via.name} this weekend day">
+					via {via.code}
 				</span>
 			{/if}
 			{#if slot && !isHistory}

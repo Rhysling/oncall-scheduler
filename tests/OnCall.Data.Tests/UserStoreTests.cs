@@ -111,7 +111,7 @@ public class UserStoreTests
         var bob = t.Users.User(7);
         Assert.Equal((UserRole.Provider, false, "2026-12-02T00:00:00.000Z"), (bob.Role, bob.Active, bob.CreatedAt));
 
-        Assert.Equal([10], Migrator.Migrate(t.Db));
+        Assert.Equal(10, Migrator.Migrate(t.Db).First()); // and any later migrations
         using var check = t.Db.Open();
         Assert.Equal(0, check.Scalar<long>("SELECT COUNT(*) FROM sqlite_master WHERE name = 'app_user'"));
         Assert.Equal(0, t.Users.CopyUsersFrom(t.Db));

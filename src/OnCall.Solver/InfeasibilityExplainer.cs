@@ -30,6 +30,11 @@ public enum ConflictKind
     NoBalancing,
     /// <summary>A linked facility is covered with its host (by the host's provider, or a no-balancing provider alone).</summary>
     CoveredWith,
+    /// <summary>
+    /// A weekend-covered facility is covered on weekends with another (by that facility's provider, or its fallback's),
+    /// unless a no-balancing provider covers it or the other's provider covers the facility linked to theirs.
+    /// </summary>
+    WeekendCoveredWith,
 }
 
 /// <summary>One administrator-entered hard rule taking part in a conflict.</summary>
@@ -58,7 +63,7 @@ public static class InfeasibilityExplainer
 {
     public const string StructuralNote =
         "Each facility has at most one provider per day, and each provider covers at most one facility per day " +
-        "(a facility and the one covered with it count as one).";
+        "(a facility and the one covered with it count as one, and so on weekends do a facility and the one it is covered with on weekends).";
 
     public static IReadOnlyList<Conflict> Explain(ScheduleProblem problem, int maxConflicts = 5, double timeLimitSeconds = 10)
     {
@@ -104,7 +109,16 @@ public static class InfeasibilityExplainer
             return linkGuards[linkedId] = Guard(new(ConflictKind.CoveredWith, null, linkedId, null,
                 $"{facilities[linkedId]} is covered with {facilities[host]}: by the provider covering {facilities[host]}, or by a no-balancing provider alone."));
         }
-        var dayLits = DayOfWork.Add(problem, model, x, LinkGuard);
+        var weekendGuards = new Dictionary<int, BoolVar>();
+        BoolVar WeekendGuard(int facilityId)
+        {
+            if (weekendGuards.TryGetValue(facilityId, out var g)) return g;
+            var with = facilities[problem.WeekendWithOf(facilityId)!.Value];
+            var fallback = problem.WeekendFallbackOf(facilityId) is { } b ? $", or else by the provider covering {facilities[b]}" : "";
+            return weekendGuards[facilityId] = Guard(new(ConflictKind.WeekendCoveredWith, null, facilityId, null,
+                $"On weekends {facilities[facilityId]} is covered with {with}: by the provider covering {with}{fallback}, unless a no-balancing provider covers it."));
+        }
+        var dayLits = DayOfWork.Add(problem, model, x, LinkGuard, WeekendGuard);
 
         // Coverage needed.
         foreach (var f in problem.Facilities)

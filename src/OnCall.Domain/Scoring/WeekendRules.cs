@@ -44,7 +44,7 @@ public static class WeekendRules
     {
         var pairs = new List<HandoffPair>();
         foreach (var w in WeekendsAround(problem).Where(w => w.Days.Any(problem.IsInMonth)))
-        foreach (var f in problem.Facilities.Where(f => !problem.IsLinked(f.Id))) // a linked facility follows its host
+        foreach (var f in problem.Facilities.Where(f => !FollowsAnother(problem, f.Id)))
         foreach (var (a, b) in new[] { (w.Friday, w.Saturday), (w.Saturday, w.Sunday) })
         {
             if (!problem.IsKnownDay(a) || !problem.IsKnownDay(b)) continue;
@@ -64,7 +64,7 @@ public static class WeekendRules
     {
         var triples = new List<SplitTriple>();
         foreach (var w in WeekendsAround(problem).Where(w => w.Days.Any(problem.IsInMonth)))
-        foreach (var f in problem.Facilities.Where(f => !problem.IsLinked(f.Id))) // a linked facility follows its host
+        foreach (var f in problem.Facilities.Where(f => !FollowsAnother(problem, f.Id)))
         {
             if (!w.Days.All(d => problem.IsKnownDay(d) && problem.RequiresCoverage(f.Id, d))) continue;
             if (w.Days.Any(d => !problem.IsInMonth(d) && problem.HistoryProviderAt(f.Id, d) is null)) continue;
@@ -86,6 +86,13 @@ public static class WeekendRules
         }
         return pairs;
     }
+
+    /// <summary>
+    /// Facilities with no weekend handoffs or split weekends scored: a linked facility follows its host, and a
+    /// weekend-covered facility follows its weekend partners (or the no-balancing providers' placements).
+    /// </summary>
+    public static bool FollowsAnother(ScheduleProblem problem, int facilityId) =>
+        problem.IsLinked(facilityId) || problem.IsWeekendCovered(facilityId);
 
     /// <summary>Known days of a weekend that fall in this month (the ones the solver decides).</summary>
     public static IEnumerable<DateOnly> CurrentDays(ScheduleProblem problem, Weekend w) => w.Days.Where(problem.IsInMonth);

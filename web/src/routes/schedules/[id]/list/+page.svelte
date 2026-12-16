@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { dayLabel, formatYearMonth, isWeekend, monthDays, monthName } from '#lib/dates.ts';
+	import { viaPartner } from '#lib/partners.ts';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -40,13 +41,18 @@
 		return closures.has(key) ? (closures.get(key) ?? 'Closed') : null;
 	}
 
-	/** The facility a covered-with facility shares its provider with, when that provider is the one working. */
+	/**
+	 * The facility a covered-with facility (or, on a weekend, a weekend-covered one) shares its provider with, when
+	 * that provider is the one working.
+	 */
 	function viaHost(facilityId: number, date: string, providerId: number) {
-		const host = facilityById.get(facilityId)?.coveredWithId;
-		if (host == null) return undefined;
-		return slots.get(`${host}|${date}`)?.providerId === providerId
-			? facilityById.get(host)
-			: undefined;
+		const via = viaPartner(
+			facilityById.get(facilityId),
+			date,
+			providerId,
+			(id) => slots.get(`${id}|${date}`)?.providerId
+		);
+		return via == null ? undefined : facilityById.get(via);
 	}
 </script>
 
@@ -87,7 +93,7 @@
 					<span>
 						{#if slot}
 							{providerName.get(slot.providerId) ?? `#${slot.providerId}`}
-							{#if host}<span class="small muted" title="Covered with {host.name}">
+							{#if host}<span class="small muted" title="Covered together with {host.name}">
 									via {host.code}
 								</span>{/if}
 							{#if slot.backupProviderId != null}

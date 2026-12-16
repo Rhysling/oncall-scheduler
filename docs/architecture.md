@@ -4,7 +4,7 @@ Status: draft, 2026-12-04; no-balancing providers added 2026-12-05; linked facil
 
 ## 1. Requirements as understood
 
-- **Unit of coverage:** one calendar day, at one facility, by one provider. Every facility needs exactly one provider on each day it requires coverage. A facility can be marked as not needing coverage on particular dates. A provider covers at most one facility per day, except a facility and the one **covered with** it (below), which count as one.
+- **Unit of coverage:** one calendar day, at one facility, by one provider. Every facility needs exactly one provider on each day it requires coverage. A facility can be marked as not needing coverage on particular dates. A provider covers at most one facility per day, except a facility and the one **covered with** it (below), which count as one, and on weekends a facility and the one it is **covered with on weekends** (below), which also count as one. Nobody ever covers more than two.
 - **Identification:** each provider and each facility has an id, a name, and a short identifier for where space is short.
   - A provider has a **short name**: required, 2–12 characters, kept in the case it was typed (only trimmed). Short names are unique among providers, ignoring case.
   - A facility has a **code**: required, 2–5 characters, and always upper case: whatever is typed or sent to the API is trimmed and converted to upper case on entry and edit. Codes are unique among facilities, ignoring case.
@@ -28,6 +28,14 @@ Status: draft, 2026-12-04; no-balancing providers added 2026-12-05; linked facil
   - a balanced provider never covers it without the host.
 
   If the host needs no coverage that day, only a no-balancing provider can cover the linked facility; with none available, the month is infeasible and the explanation names the link. One level only: a host is not itself linked, and a host has at most one linked facility. See decision 15 and §8.
+- **Weekend-covered facilities ("covered with on weekends"):** a facility W can be **covered with** another facility F **on weekends** (Friday–Sunday), and can name a **weekend fallback** B (in practice MBMC with AH, fallback SLH; AH has SEO covered with it). On each weekend day W needs coverage:
+  - a no-balancing provider may cover it on their own;
+  - otherwise, if F's provider is covering the facility linked to F (SEO), W has a provider of its own;
+  - otherwise, if F needs coverage and its provider may cover W, that provider covers both, as **one day** of work. A balanced provider with Cannot at W is therefore kept off F on those days;
+  - otherwise (F is closed, or F's no-balancing provider isn't allowed at W), B's provider covers both, if B needs coverage and its provider may cover W;
+  - otherwise W has a provider of its own.
+
+  Which case applies depends only on where the no-balancing providers are, so it is settled once they are placed. On weekdays W is an ordinary facility. The rule is required (a hard rule), not a preference. See decision 23 and §13.
 - **Part-time providers:** each provider has an FTE percentage, which can change on set effective dates. Balancing targets scale with FTE.
 - **Balancing windows:**
   - Total days: a soft target within the month, and balanced (weighted much more heavily) over a rolling 3-month window.
@@ -222,6 +230,16 @@ oncall-scheduler/
 
 22. **History months are shown as a "Calendar"** (2026-12-13, reversing two defaults left open in decision 16): the schedules screens call a History month a "Calendar" — the detail-page notice, the default name of a nameless schedule, the view-only and list-page prose, the print-range helper, and the history page's column. The status badge still reads "History". And a Calendar is edited facility by facility: `ScheduleStore.SetProvider` no longer carries a linked facility along on a History schedule (it still does on drafts and published schedules), because a Calendar records what actually happened and a host and its linked facility could really have been covered by different providers.
 
+23. **Weekend-covered facilities** (`Facility.WeekendWithId` / `WeekendFallbackId`, columns `facility.weekend_with_id` / `weekend_fallback_id`, migration 0011; 2026-12-16):
+    - **Domain:** `ScheduleProblem.WeekendWithOf` / `WeekendFallbackOf` / `IsWeekendCovered`; `PartnersOf(f, d)` gives the facilities f may share a provider with on d (a linked facility's host every day; a weekend-covered facility's F and B on weekend days), and `IsOneDayOfWork` and `CountsAsOwnDay` now take the date and use it. `WeekendCoverOn(W, d, noBalancingAt)` returns `WeekendCover.Own`, `With` or `Fallback` from the no-balancing providers' placements alone (§1). `LinkProblems` checks the whole set of links so no provider can get three facilities: W is not linked to or by another; F is not itself linked; B is neither linked nor has a facility linked to it; neither F nor B is weekend-covered itself; each facility is named (as F or B) by one weekend-covered facility at most; a fallback needs an F. `Validate` and `ReferenceStore` use it.
+    - **Solver** (`DayOfWork.AddWeekendCover`): the case analysis in linear form. With nbW = 1 when an NBTP covers W: for each p at F who may cover W, x[p,F] ≤ x[p,W] + nbW + x[p,L] (L linked to F); F "unavailable" u = 1 when F is closed, otherwise Σ (x[q,F] ∧ ¬x[q,L]) over NBTPs q not allowed at W; for each p at B who may cover W, x[p,W] + nbW ≥ x[p,B] + u − 1; and a balanced p covers B and W together only when u = 1. The one-facility-a-day rule became pairwise for facilities with partners (a sum would forbid the valid B+W pair alongside L). Day literals count a paired day once, as for linked facilities.
+    - **Counting:** balancing leaves out W's paired days (`ScheduleProblem.IsBalancedSlot`, `Balancing.CountedDays`); W's own-provider days count like any facility's, so the total to share is still fixed once the NBTPs are placed. History counts W unless the same provider covered F or B that day. Weekend handoffs and split weekends are not scored at W (`WeekendRules.FollowsAnother`).
+    - **Evaluator:** `WeekendCoveredWith` when W on a paired day has someone other than the partner's provider, or when a balanced provider pairs W with a partner on a day W needs its own. The explainer puts each W behind its own switch (`ConflictKind.WeekendCoveredWith`).
+    - **Loading:** `ProblemLoader` also loads F and B, even in a month they are closed throughout.
+    - **Hand edits** (`ScheduleStore.SetProvider`, not on a History schedule, weekend days only): W follows F or B when it had the same provider; giving L a no-balancing provider other than F's moves W to F's provider (whoever had W loses it), unless an NBTP covers W. Setting L back to F's provider leaves W alone: the provider then has three facilities, which the score reports, and the administrator picks W's provider or re-solves.
+    - **UI:** Facilities has "Covered with on weekends" and "Weekend fallback" (and a Weekends column). The schedule grid and List view mark a paired W cell "via NOR" (`web/src/lib/partners.ts`), and per-provider day counts count it once. The print view is unchanged.
+    - **History import** is unchanged (no further imports are planned).
+
 ## 5. Solver model sketch
 
 Variables: `x[p,f,d] ∈ {0,1}`, true when provider p covers facility f on day d.
@@ -229,7 +247,7 @@ Variables: `x[p,f,d] ∈ {0,1}`, true when provider p covers facility f on day d
 Hard constraints:
 - ∀ f, d where f requires coverage on d: Σₚ x[p,f,d] = 1 (each facility covered by exactly one provider); no variables exist for days that don't require coverage
 - p is outside their active dates on d → no variables for p on d
-- ∀ p, d: Σ_f x[p,f,d] ≤ 1 (one facility per provider per day), except that a linked facility L may be covered together with its host H; a balanced p has x[p,L,d] ≤ x[p,H,d]; and x[p,H,d] ≤ x[p,L,d] + Σ_{NBTP q≠p} x[q,L,d] on days both need coverage (decision 15)
+- ∀ p, d: Σ_f x[p,f,d] ≤ 1 (one facility per provider per day), except that a linked facility L may be covered together with its host H; a balanced p has x[p,L,d] ≤ x[p,H,d]; and x[p,H,d] ≤ x[p,L,d] + Σ_{NBTP q≠p} x[q,L,d] on days both need coverage (decision 15); on weekend days a weekend-covered facility W may also be covered together with F or B, as decision 23 sets out
 - date `Forbidden` → Σ_f x[p,f,d] = 0; date `Must` → Σ_f x[p,f,d] = 1
 - facility `Cannot` → x[p,f,·] = 0
 - pinned cells → x fixed
@@ -248,6 +266,7 @@ Soft terms (weighted and summed into one objective to minimize):
 Balancing (implemented in `OnCall.Domain.Scoring.Balancing`, shared by the Evaluator and the solver):
 - **Fair share is a constant.** Every facility-day needing coverage gets exactly one provider, so the total to share out in a window is fixed in advance: assignments in history within the window, plus the current month's facility-days needing coverage (on matching days only: all days, weekend days, or holidays).
 - **Linked facilities are left out** (decision 15): their facility-days and assignments, in history too, so a day covering a host and its linked facility counts once.
+- **Weekend-covered facilities' paired days are left out** (decision 23); their own-provider days count.
 - **No-balancing providers are left out:** they have no share, their history doesn't count, and the slots they cover this month are subtracted from the total. That subtraction depends on the schedule, so `Balancing.Targets` takes the month's assignments. In the solver the total is a constant again, because stage 1 has already fixed the NBTPs' slots.
 - **Departing providers are left out too** (decision 21): `Balancing.Targets` drops anyone `ScheduleProblem.IsDeparting` flags, so their history isn't counted, they get no share and no deviation (nor can they be the largest). Their current-month days are *not* subtracted from the total (unlike NBTPs' are), so the share is the remaining providers' fair share of the whole month; since a departing provider carries no deviation either way, the solver has no reason to prefer or avoid giving them days, and the Evaluator and solver still agree.
 - **Share formula** (over balanced providers only): `share_p = total × w_p / Σw`, where `w_p` = Σ over matching days in the window of the provider's FTE % that day. This covers part-time providers, FTE changes, and providers who join or leave partway through. Shares are rounded to tenths of a day and stored as integers.
@@ -362,3 +381,18 @@ The "Planning: Mobile UI" request: the app usable in phone browsers, down to an 
 2. **Date preferences on a phone:** one provider at a time as a list of days (chosen over a month calendar with a pop-up picker).
 3. **Tablets:** covered by the menu and touch sizing now; a tablet layout later (decision 20).
 4. **Branch:** `feature/mobile-ui`, tested locally before merging to main.
+
+## 13. Weekend multi-coverage: questions resolved (2026-12-16)
+
+The "Weekend Multi-Coverage Modification" request: on weekends, when the provider covering F1 (AH) is not covering F2 (SEO, covered with AH), they also cover F3; as a fallback, F3 has an alternate primary facility whose provider covers it; nobody covers more than two facilities. The 2026 history had this only 6 times (AH with SLH while a no-balancing provider covered SEO), so it is a new policy. Questions raised, and the answers given:
+
+1. **Which facilities?** F3 is MBMC; its fallback is SLH. If MBMC is closed, SLH has a provider of its own as before.
+2. **Required or preferred?** Required (a hard rule).
+3. **When does the fallback apply?** Only when the pairing with AH can't happen: AH is closed, or AH has a no-balancing provider who isn't allowed at MBMC (and no other no-balancing provider covers MBMC). A balanced provider with Cannot at MBMC is kept off AH on paired days instead; Cannot doesn't trigger the fallback. This keeps every day's case settled once the no-balancing providers are placed. When AH's provider covers SEO, MBMC has a provider of its own (no fallback).
+4. **No pairing possible** (e.g. AH unavailable and SLH closed): MBMC has a provider of its own.
+5. **Other cases:** SEO closed and AH open → AH's provider takes MBMC; a no-balancing provider may cover MBMC alone, which releases the pairing; a no-balancing provider at AH or SLH takes MBMC only if allowed there (at AH, otherwise the fallback applies; at SLH, otherwise MBMC has its own).
+6. **Configuration:** general facility settings ("covered with on weekends", "weekend fallback"), with checks that keep any provider to two facilities a day.
+7. **Balancing:** a paired MBMC day counts once, through AH or SLH; a day MBMC has its own provider counts as a day. The historical undercount this might cause is ignored.
+8. **Weekend handoffs at MBMC:** not scored (nor split weekends).
+9. **Existing data:** the January and February 2027 drafts will be regenerated by the user. No more history imports, so the import is unchanged.
+10. **Hand edits:** MBMC follows AH or SLH; SEO set to a no-balancing provider moves MBMC to AH's provider; SEO set back to AH's provider leaves the three-facility day for the user to fix (the score reports it).

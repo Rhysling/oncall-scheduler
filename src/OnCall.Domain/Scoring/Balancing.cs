@@ -48,6 +48,11 @@ public sealed record BalanceRow(int ProviderId, int Count, int TargetTenths, int
 ///
 /// Linked facilities (<see cref="Facility.CoveredWithId"/>) are left out altogether, in history too: a balanced
 /// provider covers one only together with its host, so a day covering both counts once, through the host.
+/// A weekend-covered facility (<see cref="Facility.WeekendWithId"/>) is left out on the weekend days it is paired
+/// with another facility (<see cref="ScheduleProblem.WeekendCoverOn"/>), which again counts once, through the
+/// other one; on its other days it counts like any facility. Which days are paired depends only on where the
+/// no-balancing providers are, so the total stays fixed once they are placed. In history, an assignment there
+/// counts unless the same provider covered a partner facility that day (<see cref="ScheduleProblem.CountsAsOwnDay"/>).
 ///
 /// Cost of a rule = weight × (sum of all balanced providers' deviations + the largest deviation), in tenths of a day.
 /// The largest is taken over providers active this month only (<see cref="CountsForLargest"/>): a provider away this
@@ -103,17 +108,19 @@ public static class Balancing
         if (totalFteDays == 0) return [];
 
         // History by no-balancing providers (and by providers no longer loaded) is not counted.
-        var history = problem.History
-            .Where(a => a.Date >= start && a.Date < problem.FirstDay && Matches(problem, rule.Filter, a.Date) && !problem.IsLinked(a.FacilityId))
+        var history = CountedHistory(problem)
+            .Where(a => a.Date >= start && Matches(problem, rule.Filter, a.Date))
             .GroupBy(a => a.ProviderId)
             .ToDictionary(g => g.Key, g => g.Count());
 
+        var schedule = currentMonth as IReadOnlyCollection<Assignment> ?? currentMonth.ToList();
+        var cover = problem.WeekendCoverFor(schedule);
         var currentToFill = problem.Days
             .Where(d => Matches(problem, rule.Filter, d))
-            .Sum(d => problem.Facilities.Count(f => problem.RequiresCoverage(f.Id, d) && !problem.IsLinked(f.Id)));
-        var coveredByNoBalancing = currentMonth
-            .Where(a => problem.IsNoBalancing(a.ProviderId) && problem.IsInMonth(a.Date) && !problem.IsLinked(a.FacilityId)
-                        && Matches(problem, rule.Filter, a.Date) && problem.RequiresCoverage(a.FacilityId, a.Date))
+            .Sum(d => problem.Facilities.Count(f => problem.IsBalancedSlot(f.Id, d, cover)));
+        var coveredByNoBalancing = schedule
+            .Where(a => problem.IsNoBalancing(a.ProviderId) && problem.IsInMonth(a.Date)
+                        && Matches(problem, rule.Filter, a.Date) && problem.IsBalancedSlot(a.FacilityId, a.Date, cover))
             .Select(a => (a.FacilityId, a.Date))
             .Distinct()
             .Count();
@@ -132,8 +139,8 @@ public static class Balancing
     public static IReadOnlyList<BalanceRow> Measure(ScheduleProblem problem, BalanceRule rule, IEnumerable<Assignment> currentMonth)
     {
         var schedule = currentMonth as IReadOnlyCollection<Assignment> ?? currentMonth.ToList();
-        var current = schedule
-            .Where(a => problem.IsInMonth(a.Date) && Matches(problem, rule.Filter, a.Date) && !problem.IsLinked(a.FacilityId))
+        var current = CountedDays(problem, schedule.Where(a => problem.IsInMonth(a.Date)))
+            .Where(a => Matches(problem, rule.Filter, a.Date))
             .GroupBy(a => a.ProviderId)
             .ToDictionary(g => g.Key, g => g.Count());
 
@@ -143,6 +150,22 @@ public static class Balancing
             return new BalanceRow(t.ProviderId, count, t.TargetTenths, Math.Abs(Scale * count - t.TargetTenths));
         }).ToList();
     }
+
+    /// <summary>
+    /// The assignments that count as a day of work: not at a linked facility, and not at a weekend-covered facility
+    /// covered together with a partner facility by the same provider (that day counts through the partner).
+    /// </summary>
+    public static IEnumerable<Assignment> CountedDays(ScheduleProblem problem, IEnumerable<Assignment> assignments)
+    {
+        var list = assignments as IReadOnlyCollection<Assignment> ?? assignments.ToList();
+        var byProviderDay = list.ToLookup(a => (a.ProviderId, a.Date), a => a.FacilityId);
+        return list.Where(a => !problem.IsLinked(a.FacilityId)
+                               && (!problem.IsWeekendCovered(a.FacilityId)
+                                   || problem.CountsAsOwnDay(a.FacilityId, a.Date, byProviderDay[(a.ProviderId, a.Date)].ToList())));
+    }
+
+    private static IEnumerable<Assignment> CountedHistory(ScheduleProblem problem) =>
+        CountedDays(problem, problem.History.Where(a => a.Date < problem.FirstDay));
 
     public static string Days(int tenths) => (tenths / (double)Scale).ToString("0.0");
 }

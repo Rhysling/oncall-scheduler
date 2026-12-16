@@ -6,8 +6,10 @@ namespace OnCall.Data;
 public sealed record ProviderRow(int Id, string Name, string ShortName, string? Notes, bool NoBalancing = false);
 
 /// <param name="CoveredWithId">The facility this one is covered with: see <see cref="Facility.CoveredWithId"/>.</param>
+/// <param name="WeekendWithId">The facility this one is covered with on weekends: see <see cref="Facility.WeekendWithId"/>.</param>
+/// <param name="WeekendFallbackId">Its weekend fallback: see <see cref="Facility.WeekendFallbackId"/>.</param>
 public sealed record FacilityRow(int Id, string Name, string Code, DateOnly? ActiveFrom, DateOnly? ActiveTo, string? Notes,
-    int? CoveredWithId = null)
+    int? CoveredWithId = null, int? WeekendWithId = null, int? WeekendFallbackId = null)
 {
     public bool IsActiveOn(DateOnly d) => (ActiveFrom is null || d >= ActiveFrom) && (ActiveTo is null || d <= ActiveTo);
 }
@@ -66,21 +68,23 @@ public sealed class ReferenceStore(Db db)
 
     /// <summary>
     /// Adds a facility. The name is required; the code must satisfy <see cref="EntityCode"/>; a covered-with link
-    /// must satisfy <see cref="ScheduleProblem.CoveredWithProblem"/>.
+    /// must satisfy <see cref="ScheduleProblem.CoveredWithProblem"/>, and weekend links
+    /// <see cref="ScheduleProblem.LinkProblems"/>.
     /// </summary>
     public int AddFacility(string name, string code, DateOnly? activeFrom = null, DateOnly? activeTo = null, string? notes = null,
-        int? coveredWithId = null)
+        int? coveredWithId = null, int? weekendWithId = null, int? weekendFallbackId = null)
     {
         (name, code) = (RequireName(name), EntityCode.Normalize(code));
         using var s = db.Open();
         s.Begin();
         RequireUnique(s, "facility", FacilityIdentifier, null, name, code);
-        RequireCoveredWith(s, 0, coveredWithId);
+        RequireLinks(s, new FacilityLinks(0, code, coveredWithId, weekendWithId, weekendFallbackId));
         var id = (int)s.Insert("""
-            INSERT INTO facility (name, code, active_from, active_to, notes, covered_with_id)
-            VALUES ($name, $code, $from, $to, $notes, $with)
+            INSERT INTO facility (name, code, active_from, active_to, notes, covered_with_id, weekend_with_id, weekend_fallback_id)
+            VALUES ($name, $code, $from, $to, $notes, $with, $wkWith, $wkFallback)
             """,
-            ("$name", name), ("$code", code), ("$from", activeFrom), ("$to", activeTo), ("$notes", notes), ("$with", coveredWithId));
+            ("$name", name), ("$code", code), ("$from", activeFrom), ("$to", activeTo), ("$notes", notes), ("$with", coveredWithId),
+            ("$wkWith", weekendWithId), ("$wkFallback", weekendFallbackId));
         s.Commit();
         return id;
     }
@@ -91,14 +95,14 @@ public sealed class ReferenceStore(Db db)
         using var s = db.Open();
         s.Begin();
         RequireUnique(s, "facility", FacilityIdentifier, f.Id, name, code);
-        RequireCoveredWith(s, f.Id, f.CoveredWithId);
+        RequireLinks(s, new FacilityLinks(f.Id, code, f.CoveredWithId, f.WeekendWithId, f.WeekendFallbackId));
         RequireOne(s.Execute("""
             UPDATE facility SET name = $name, code = $code, active_from = $from, active_to = $to, notes = $notes,
-                covered_with_id = $with
+                covered_with_id = $with, weekend_with_id = $wkWith, weekend_fallback_id = $wkFallback
             WHERE id = $id
             """,
             ("$id", f.Id), ("$name", name), ("$code", code), ("$from", f.ActiveFrom), ("$to", f.ActiveTo), ("$notes", f.Notes),
-            ("$with", f.CoveredWithId)),
+            ("$with", f.CoveredWithId), ("$wkWith", f.WeekendWithId), ("$wkFallback", f.WeekendFallbackId)),
             "facility", f.Id);
         s.Commit();
     }
@@ -112,18 +116,28 @@ public sealed class ReferenceStore(Db db)
     public List<FacilityRow> Facilities()
     {
         using var s = db.Open();
-        return s.Query("SELECT id, name, code, active_from, active_to, notes, covered_with_id FROM facility ORDER BY name",
+        return s.Query("""
+            SELECT id, name, code, active_from, active_to, notes, covered_with_id, weekend_with_id, weekend_fallback_id
+            FROM facility ORDER BY name
+            """,
             r => new FacilityRow(r.Int("id"), r.Text("name"), r.Text("code"), r.DateOrNull("active_from"), r.DateOrNull("active_to"),
-                r.TextOrNull("notes"), r.IntOrNull("covered_with_id")));
+                r.TextOrNull("notes"), r.IntOrNull("covered_with_id"), r.IntOrNull("weekend_with_id"), r.IntOrNull("weekend_fallback_id")));
     }
 
-    /// <summary>Rejects a covered-with link that <see cref="ScheduleProblem.CoveredWithProblem"/> refuses.</summary>
-    private static void RequireCoveredWith(DbSession s, int facilityId, int? coveredWithId)
+    /// <summary>
+    /// Rejects a facility's links (its own id 0 when new) that <see cref="ScheduleProblem.CoveredWithProblem"/> or,
+    /// with every other facility as it is, <see cref="ScheduleProblem.LinkProblems"/> refuses.
+    /// </summary>
+    private static void RequireLinks(DbSession s, FacilityLinks f)
     {
-        if (coveredWithId is null) return;
-        var all = s.Query("SELECT id, covered_with_id FROM facility", r => (r.Int("id"), r.IntOrNull("covered_with_id")));
-        if (ScheduleProblem.CoveredWithProblem(facilityId, coveredWithId, all) is { } problem)
+        var others = s.Query("SELECT id, code, covered_with_id, weekend_with_id, weekend_fallback_id FROM facility WHERE id <> $id",
+            r => new FacilityLinks(r.Int("id"), r.Text("code"), r.IntOrNull("covered_with_id"), r.IntOrNull("weekend_with_id"),
+                r.IntOrNull("weekend_fallback_id")), ("$id", f.Id));
+        if (f.CoveredWithId is not null
+            && ScheduleProblem.CoveredWithProblem(f.Id, f.CoveredWithId, others.Select(o => (o.Id, o.CoveredWithId)).Append((f.Id, f.CoveredWithId))) is { } problem)
             throw new ArgumentException($"Covered with: {problem}");
+        if (ScheduleProblem.LinkProblems([.. others, f]).FirstOrDefault() is { } weekendProblem)
+            throw new ArgumentException($"Weekends: {weekendProblem}");
     }
 
     private static string RequireName(string? name) =>

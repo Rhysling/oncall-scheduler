@@ -34,6 +34,11 @@ public static class Rules
     public const string NoBalancingSlot = "NoBalancingSlot";
     /// <summary>A balanced provider at a linked facility without also covering the facility it is covered with.</summary>
     public const string CoveredWith = "CoveredWith";
+    /// <summary>
+    /// A weekend-covered facility not covered as <see cref="ScheduleProblem.WeekendCoverOn"/> says: by its weekend
+    /// partner's provider when it should be, or paired by a balanced provider when it should have its own.
+    /// </summary>
+    public const string WeekendCoveredWith = "WeekendCoveredWith";
 }
 
 /// <summary>One soft-rule cost, explained.</summary>
@@ -99,7 +104,7 @@ public static class Evaluator
         {
             var assigned = byProviderDay[(p.Id, d)].ToList();
             var pref = problem.DatePreferenceOf(p.Id, d);
-            if (!problem.IsOneDayOfWork(assigned.Select(a => a.FacilityId).ToList()))
+            if (!problem.IsOneDayOfWork(assigned.Select(a => a.FacilityId).ToList(), d))
                 violations.Add(new(Rules.ProviderDoubleBooked, $"{P(p.Id)} is assigned to {assigned.Count} facilities on {d:yyyy-MM-dd}: {string.Join(", ", assigned.Select(a => F(a.FacilityId)))}."));
             if (assigned.Count > 0 && !problem.IsActive(p.Id, d))
                 violations.Add(new(Rules.ProviderInactive, $"{P(p.Id)} is assigned on {d:yyyy-MM-dd} but is not active then (outside their FTE periods)."));
@@ -113,6 +118,32 @@ public static class Evaluator
                 var missed = CostModel.MissedPreferredDateCost(problem, p.Id, d);
                 if (missed > 0)
                     costs.Add(new(Rules.MissedPreferredDate, p.Id, d, null, missed, $"{P(p.Id)} asked for {d:yyyy-MM-dd} (preference +{pref}{Why(p.Id, d)}) but is not assigned."));
+            }
+        }
+
+        // Weekend-covered facilities: covered by the partner's provider on paired days, and by a provider of their own
+        // (not a balanced provider paired with a partner) on the others.
+        var cover = problem.WeekendCoverFor(valid);
+        int? ProviderAt(int facilityId, DateOnly d) => byFacilityDay[(facilityId, d)].Select(a => (int?)a.ProviderId).FirstOrDefault();
+        foreach (var w in problem.Facilities.Where(f => problem.IsWeekendCovered(f.Id)))
+        foreach (var d in problem.Days.Where(CalendarRules.IsWeekend))
+        {
+            if (ProviderAt(w.Id, d) is not { } at) continue; // uncovered or not needed: reported above
+            var mode = cover(w.Id, d);
+            if (mode != WeekendCover.Own)
+            {
+                var partner = mode == WeekendCover.With ? problem.WeekendWithOf(w.Id)!.Value : problem.WeekendFallbackOf(w.Id)!.Value;
+                var expected = ProviderAt(partner, d);
+                if (expected is not null && expected != at)
+                    violations.Add(new(Rules.WeekendCoveredWith,
+                        $"{P(at)} covers {F(w.Id)} on {d:ddd yyyy-MM-dd}, but on weekends {F(w.Id)} is covered with {F(partner)} that day{(mode == WeekendCover.Fallback ? " (as its fallback)" : "")}, so {P(expected.Value)} should cover it."));
+            }
+            else if (!problem.IsNoBalancing(at)
+                     && problem.PartnersOf(w.Id, d).FirstOrDefault(f => ProviderAt(f, d) == at) is var paired and > 0
+                     && byProviderDay[(at, d)].Count() == 2)
+            {
+                violations.Add(new(Rules.WeekendCoveredWith,
+                    $"{P(at)} covers {F(w.Id)} with {F(paired)} on {d:ddd yyyy-MM-dd}, but {F(w.Id)} needs a provider of its own that day."));
             }
         }
 
@@ -137,7 +168,7 @@ public static class Evaluator
                     $"{P(a.ProviderId)} at {F(a.FacilityId)} on {a.Date:yyyy-MM-dd} (facility preference {problem.FacilityPreferenceOf(a.ProviderId, a.FacilityId)}; default {FacilityPreference.Default})."));
 
             // Once per day: a linked facility covered with its host doesn't count the day again.
-            var avoidedCost = problem.CountsAsOwnDay(a.FacilityId, facilitiesThatDay) ? CostModel.AvoidedDateCost(problem, a.ProviderId, a.Date) : 0;
+            var avoidedCost = problem.CountsAsOwnDay(a.FacilityId, a.Date, facilitiesThatDay) ? CostModel.AvoidedDateCost(problem, a.ProviderId, a.Date) : 0;
             if (avoidedCost > 0)
                 costs.Add(new(Rules.AvoidedDate, a.ProviderId, a.Date, a.FacilityId, avoidedCost,
                     $"{P(a.ProviderId)} is assigned on {a.Date:yyyy-MM-dd}, which they asked to avoid (preference {problem.DatePreferenceOf(a.ProviderId, a.Date)}{Why(a.ProviderId, a.Date)})."));

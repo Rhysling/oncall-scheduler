@@ -15,7 +15,9 @@ const LABELS: Record<string, string> = {
 	Requires: 'Custom: works only with',
 	ConsecutiveDays: 'Custom: consecutive days',
 	MonthlyLimit: 'Custom: monthly limits',
-	NoBalancingSlot: 'No-balancing provider outside their preferences'
+	NoBalancingSlot: 'No-balancing provider outside their preferences',
+	CoveredWith: 'Covered with',
+	WeekendCoveredWith: 'Covered with on weekends'
 };
 
 export function ruleLabel(rule: string): string {

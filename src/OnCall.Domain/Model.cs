@@ -13,7 +13,32 @@ public sealed record Provider(int Id, string Name, string ShortName, bool NoBala
 /// own, or otherwise by the provider covering the facility it is covered with, who then covers both that day. See
 /// <see cref="ScheduleProblem.HostOf"/>.
 /// </param>
-public sealed record Facility(int Id, string Name, string Code, int? CoveredWithId = null);
+/// <param name="WeekendWithId">
+/// The facility this one is covered with on weekend days (Fri–Sun), or null. On a weekend day no no-balancing provider
+/// covers this one, the provider at that facility also covers it, unless that provider is covering the facility
+/// covered with theirs. See <see cref="ScheduleProblem.WeekendCoverOn"/>.
+/// </param>
+/// <param name="WeekendFallbackId">
+/// The facility whose provider covers this one on a weekend day the <paramref name="WeekendWithId"/> facility's
+/// provider can't (it is closed, or its no-balancing provider isn't allowed here), or null. Needs
+/// <paramref name="WeekendWithId"/>.
+/// </param>
+public sealed record Facility(int Id, string Name, string Code, int? CoveredWithId = null,
+    int? WeekendWithId = null, int? WeekendFallbackId = null);
+
+/// <summary>A facility's links to others, as <see cref="ScheduleProblem.LinkProblems"/> checks them.</summary>
+public sealed record FacilityLinks(int Id, string Code, int? CoveredWithId, int? WeekendWithId, int? WeekendFallbackId);
+
+/// <summary>How a weekend-covered facility (<see cref="Facility.WeekendWithId"/>) is covered on one day.</summary>
+public enum WeekendCover
+{
+    /// <summary>By a provider of its own: a no-balancing provider, or anyone when no pairing applies.</summary>
+    Own,
+    /// <summary>By the provider at its weekend covered-with facility.</summary>
+    With,
+    /// <summary>By the provider at its weekend fallback facility.</summary>
+    Fallback,
+}
 
 /// <summary>
 /// The short code that identifies a facility: 2–5 characters after trimming, required, and unique among
