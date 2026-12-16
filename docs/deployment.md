@@ -89,7 +89,11 @@ on in the same bucket), and leaves users alone. Make the file to upload with
 
 ## Routine deploys
 
-`fly deploy`. Fly's remote builder builds the image, so Docker isn't needed locally.
+`.\deploy.ps1` (extra arguments go to `fly deploy`). Fly's remote builder builds the image, so Docker isn't needed
+locally. The script stamps the footer with the version: the Fly release the deploy becomes (`fly releases`' latest + 1,
+e.g. `v18`) and the git commit, with `*` when there were uncommitted changes. A plain `fly deploy` still works, but the
+footer then shows `dev`. Anything else that makes a Fly release (`fly secrets set`, for one) moves Fly's number ahead of
+the footer's until the next deploy.
 
 When a deploy brings migrations for oncall.db, startup first saves a snapshot, "Auto before migration to vN". If the
 new version misbehaves, restore it from the Db page. An older app version can't open a database migrated past what it

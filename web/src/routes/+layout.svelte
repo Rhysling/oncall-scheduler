@@ -30,6 +30,8 @@
 	/** The printable schedules open in their own window, laid out for a letter page: no header or footer. */
 	const isPrint = $derived(page.url.pathname.startsWith('/schedules/print'));
 	const year = new Date().getFullYear();
+	/** Set at build time (vite.config.ts): the Fly release number and commit for a deploy, "dev" locally. */
+	const version = __APP_COMMIT__ ? `${__APP_VERSION__} · ${__APP_COMMIT__}` : __APP_VERSION__;
 
 	async function logout() {
 		await api.POST('/api/auth/logout');
@@ -88,7 +90,10 @@
 	</main>
 
 	{#if !isPrint}
-		<footer>&copy;{year} Comprehensive Spine Surgery, LLC</footer>
+		<footer>
+			<span class="copyright">&copy;{year} Comprehensive Spine Surgery, LLC</span>
+			<span class="version" title="App version">{version}</span>
+		</footer>
 	{/if}
 </div>
 
@@ -113,8 +118,39 @@
 		border-top: 1px solid var(--border);
 		color: var(--muted);
 		font-size: 0.85rem;
-		text-align: center;
 		letter-spacing: 0.01em;
+		/* The copyright stays centred on the page; the version sits on the right. */
+		display: grid;
+		grid-template-columns: 1fr auto 1fr;
+		align-items: baseline;
+		gap: 1rem;
+	}
+
+	.copyright {
+		grid-column: 2;
+		text-align: center;
+	}
+
+	.version {
+		grid-column: 3;
+		justify-self: end;
+		font-size: 0.75rem;
+		font-variant-numeric: tabular-nums;
+		white-space: nowrap;
+	}
+
+	/* Phones: no room beside the copyright, so the version goes under it. */
+	@media (max-width: 640px) {
+		footer {
+			grid-template-columns: 1fr;
+			gap: 0.2rem;
+		}
+
+		.copyright,
+		.version {
+			grid-column: 1;
+			justify-self: center;
+		}
 	}
 
 	header {

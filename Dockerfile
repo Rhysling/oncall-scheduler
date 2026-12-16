@@ -7,6 +7,9 @@ WORKDIR /web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci
 COPY web/ ./
+# The footer's version (see deploy.ps1). Declared after npm ci so a new version doesn't redo the install.
+ARG APP_VERSION=""
+ARG APP_COMMIT=""
 RUN npm run build
 
 # --- 2. API ---
