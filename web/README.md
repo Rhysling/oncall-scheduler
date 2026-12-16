@@ -4,17 +4,17 @@ SvelteKit 3 + TypeScript, built as a static single-page app and served by the AP
 
 ## Develop
 
-Run the API and the UI side by side:
-
 ```sh
-# terminal 1, from the repository root (Development: sign in as admin/admin)
-dotnet run --project src/OnCall.Api --launch-profile http
-
-# terminal 2
 cd web
 npm install
 npm run dev
 ```
+
+`npm run dev` starts Vite and, if nothing answers on http://localhost:5293, the API too (`dotnet run --project
+src/OnCall.Api --launch-profile http`, Development: sign in as admin/admin on an empty database). The API's log
+lines start with `[api]`; the script also says when the API is up, since its first build takes a while. Stopping
+Vite (Ctrl+C) stops an API it started. An API that was already running (from Visual Studio, say) is used as it is
+and left running. `npm run dev:web` starts Vite alone.
 
 Open http://localhost:5173. Vite forwards `/api` to the API on http://localhost:5293 (set `ONCALL_API_URL` to change
 it), so the browser sees one origin and the sign-in cookie works as in production.
@@ -23,7 +23,7 @@ it), so the browser sees one origin and the sign-in cookie works as in productio
 
 Pages switch to phone layouts at 640px wide and to a menu at 900px (see decision 20 in `docs/architecture.md`). A
 desktop browser's device toolbar (F12, then the phone icon; pick iPhone 12 Pro, or 428 × 745) shows them. To try
-a real phone on the same Wi-Fi, start Vite with `npm run dev -- --host` and open the "Network" address it prints
+a real phone on the same Wi-Fi, open the "Network" address `npm run dev` prints
 (http://<this computer's IP>:5173). Vite still forwards `/api` to the API on this computer, and the sign-in cookie
 works over plain HTTP because it is Secure only on HTTPS requests. Windows may ask to let Node through the firewall.
 
