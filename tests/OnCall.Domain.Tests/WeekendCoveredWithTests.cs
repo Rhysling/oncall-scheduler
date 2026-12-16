@@ -25,7 +25,7 @@ public class WeekendCoveredWithTests
     }
 
     private static ScheduleProblem Problem(IReadOnlySet<(int, DateOnly)>? noCoverage = null,
-        Dictionary<(int, int), int>? facilityPrefs = null) => new()
+        Dictionary<(int, int), int>? facilityPrefs = null, Dictionary<(int, DateOnly), int>? datePrefs = null) => new()
     {
         Year = 2027,
         Month = 2,
@@ -35,6 +35,7 @@ public class WeekendCoveredWithTests
             new(W, "Weekend", "WKD", WeekendWithId: F, WeekendFallbackId: B), new(B, "Fallback", "FBK")],
         NoCoverageNeeded = noCoverage ?? new HashSet<(int, DateOnly)>(),
         FacilityPreferences = facilityPrefs ?? NbtpAnywhere(),
+        DatePreferences = datePrefs ?? [],
     };
 
     private static WeekendCover Cover(ScheduleProblem p, DateOnly d, Dictionary<int, int> noBalancing,
@@ -60,6 +61,28 @@ public class WeekendCoveredWithTests
         Assert.Equal(WeekendCover.Own, Cover(p, Mon, new() { [L] = Nbtp }));
         // L closed: F's provider covers F alone.
         Assert.Equal(WeekendCover.With, Cover(Problem(new HashSet<(int, DateOnly)> { (L, Fri) }), Fri, []));
+    }
+
+    [Fact]
+    public void A_provider_who_must_work_and_can_cover_only_W_releases_the_pairing()
+    {
+        // Delta must work Friday and can't cover F, L or B: Delta takes W alone, and F's provider covers F alone.
+        var onlyW = NbtpAnywhere((4, F, FacilityPreference.Cannot), (4, L, FacilityPreference.Cannot), (4, B, FacilityPreference.Cannot));
+        var p = Problem(facilityPrefs: onlyW, datePrefs: new() { [(4, Fri)] = DatePreference.Must });
+        Assert.True(p.MustWorkOnlyAt(W, Fri));
+        Assert.Equal(WeekendCover.Own, Cover(p, Fri, new() { [L] = Nbtp }));
+        Assert.Equal(WeekendCover.Own, Cover(p, Fri, []));
+        Assert.Equal(WeekendCover.With, Cover(p, Sat, new() { [L] = Nbtp })); // no Must on Saturday
+
+        // Able to cover B as well: the pairing stands (Delta can work at B).
+        var alsoB = NbtpAnywhere((4, F, FacilityPreference.Cannot), (4, L, FacilityPreference.Cannot));
+        var q = Problem(facilityPrefs: alsoB, datePrefs: new() { [(4, Fri)] = DatePreference.Must });
+        Assert.False(q.MustWorkOnlyAt(W, Fri));
+        Assert.Equal(WeekendCover.With, Cover(q, Fri, new() { [L] = Nbtp }));
+
+        // B closed that day: W is again the only facility Delta can cover.
+        var r = Problem(new HashSet<(int, DateOnly)> { (B, Fri) }, alsoB, new() { [(4, Fri)] = DatePreference.Must });
+        Assert.True(r.MustWorkOnlyAt(W, Fri));
     }
 
     [Fact]

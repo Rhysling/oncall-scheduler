@@ -20,7 +20,8 @@ public class WeekendCoveredWithSolverTests
     /// <paramref name="nbtpOnFridays"/>).
     /// </summary>
     private static ScheduleProblem Problem(IReadOnlySet<(int, DateOnly)>? noCoverage = null,
-        Dictionary<(int, int), int>? facilityPrefs = null, IReadOnlyList<Assignment>? pins = null, bool nbtpOnFridays = false)
+        Dictionary<(int, int), int>? facilityPrefs = null, IReadOnlyList<Assignment>? pins = null, bool nbtpOnFridays = false,
+        Dictionary<(int, DateOnly), int>? datePrefs = null)
     {
         var prefs = new Dictionary<(int, int), int>
         {
@@ -41,6 +42,7 @@ public class WeekendCoveredWithSolverTests
                 ? [new DayOfWeekRule(Nbtp, new HashSet<DayOfWeek> { DayOfWeek.Friday }, DatePreference.Prefer) { Id = 1 }]
                 : [],
             Pins = pins ?? [],
+            DatePreferences = datePrefs ?? [],
         };
     }
 
@@ -145,6 +147,24 @@ public class WeekendCoveredWithSolverTests
         var r = SolveChecked(p);
         Assert.NotNull(At(r, W, Fri));
         Assert.NotEqual(At(r, F, Fri), At(r, W, Fri));
+    }
+
+    [Fact]
+    public void A_provider_who_must_work_and_can_cover_only_W_takes_it_alone()
+    {
+        // As on New Year's Day 2027: the NBTP must cover L, so F's provider covers F alone and would take W, but P6 must
+        // work and can cover only W. P6 takes W; F's provider covers F alone.
+        var p = Problem(facilityPrefs: new()
+            {
+                [(6, F)] = FacilityPreference.Cannot, [(6, L)] = FacilityPreference.Cannot, [(6, B)] = FacilityPreference.Cannot,
+            },
+            pins: [new Assignment(L, Fri, Nbtp)], nbtpOnFridays: true,
+            datePrefs: new() { [(6, Fri)] = DatePreference.Must, [(Nbtp, Fri)] = DatePreference.Must });
+        var r = SolveChecked(p, optimal: false);
+        Assert.Equal(Nbtp, At(r, L, Fri));
+        Assert.Equal(6, At(r, W, Fri));
+        Assert.NotEqual(6, At(r, F, Fri));
+        Assert.NotEqual(At(r, F, Fri), At(r, B, Fri));
     }
 
     [Fact]

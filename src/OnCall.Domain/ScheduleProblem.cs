@@ -220,7 +220,8 @@ public sealed class ScheduleProblem
     //
     // A weekend-covered facility W names a facility it is covered with on weekend days (its "weekend with", F) and
     // optionally a fallback (B). In practice W = SLH, F = AH (SEO is covered with AH every day) and B = MBMC. On a
-    // weekend day W needs coverage and no no-balancing provider covers it (WeekendCoverOn):
+    // weekend day W needs coverage, no no-balancing provider covers it, and no balanced provider who must work that day
+    // can cover only W (MustWorkOnlyAt: that provider takes W alone) (WeekendCoverOn):
     //  - if F needs coverage and its provider covers F alone (not also F's "covered with" partner: the facility linked
     //    to it, or its host), and may cover W, that provider covers both;
     //  - else (F closed, F's provider also covering its partner, or F's provider not allowed at W) B's provider covers
@@ -293,7 +294,8 @@ public sealed class ScheduleProblem
         Func<int, int?>? providerAt = null)
     {
         if (!CalendarRules.IsWeekend(date) || WeekendWithOf(facilityId) is not { } with
-            || !RequiresCoverage(facilityId, date) || noBalancingAt(facilityId) is not null)
+            || !RequiresCoverage(facilityId, date) || noBalancingAt(facilityId) is not null
+            || MustWorkOnlyAt(facilityId, date))
             return WeekendCover.Own;
 
         var fallbackCan = WeekendFallbackOf(facilityId) is { } fallback && RequiresCoverage(fallback, date)
@@ -311,6 +313,20 @@ public sealed class ScheduleProblem
         }
         return fallbackCan ? WeekendCover.Fallback : WeekendCover.Own;
     }
+
+    /// <summary>
+    /// Whether a balanced provider must work on <paramref name="date"/> (date preference Must) and may cover no facility
+    /// needing coverage that day but weekend-covered facility <paramref name="facilityId"/> (a linked facility doesn't
+    /// count: a balanced provider covers it only with its host). Such a provider takes W on their own, so W has its own
+    /// provider that day (decision 23): the Must wins over the pairing. Settled from the inputs alone, like the
+    /// no-balancing placements, so fairness totals stay fixed.
+    /// </summary>
+    public bool MustWorkOnlyAt(int facilityId, DateOnly date) =>
+        Providers.Any(p => !p.NoBalancing
+            && DatePreferenceOf(p.Id, date) == DatePreference.Must
+            && IsEligible(p.Id, facilityId, date)
+            && !Facilities.Any(f => f.Id != facilityId && !IsLinked(f.Id)
+                && RequiresCoverage(f.Id, date) && IsEligible(p.Id, f.Id, date)));
 
     /// <summary>
     /// The partner a weekend-with facility shares its provider with every day (<see cref="Facility.CoveredWithId"/>):

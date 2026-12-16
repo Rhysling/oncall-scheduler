@@ -132,7 +132,8 @@ internal static class DayOfWork
     private static void AddWeekendCover(ScheduleProblem problem, CpModel model,
         IReadOnlyDictionary<(int P, int F, DateOnly D), BoolVar> x, int w, DateOnly d, BoolVar? guard)
     {
-        if (!problem.RequiresCoverage(w, d)) return;
+        // A provider who must work and can cover only W takes it alone: no pairing that day.
+        if (!problem.RequiresCoverage(w, d) || problem.MustWorkOnlyAt(w, d)) return;
         BoolVar? X(int p, int f) => x.TryGetValue((p, f, d), out var v) ? v : null;
         void Enforce(Constraint c) { if (guard is not null) c.OnlyEnforceIf(guard); }
         bool CanCoverW(Provider p) => p.NoBalancing ? problem.IsEligible(p.Id, w, d) : X(p.Id, w) is not null;
