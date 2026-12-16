@@ -2,6 +2,7 @@ import { defineConfig } from 'vitest/config';
 import adapter from '@sveltejs/adapter-static';
 import { sveltekit } from '@sveltejs/kit/vite';
 import { execSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 /** Where `dotnet run --project src/OnCall.Api` listens (launchSettings.json, http profile). */
 const apiUrl = process.env.ONCALL_API_URL ?? 'http://localhost:5293';
@@ -13,7 +14,7 @@ const apiUrl = process.env.ONCALL_API_URL ?? 'http://localhost:5293';
 function gitCommit(): string {
 	try {
 		const sha = execSync('git rev-parse --short HEAD', { encoding: 'utf8' }).trim();
-		const dirty = execSync('git status --porcelain', { encoding: 'utf8' }).trim() !== '';
+		const dirty = execSync('git status --porcelain -- src web deploy Dockerfile OnCallScheduler.slnx', { cwd: fileURLToPath(new URL('..', import.meta.url)), encoding: 'utf8' }).trim() !== '';
 		return dirty ? `${sha}*` : sha;
 	} catch {
 		return '';
