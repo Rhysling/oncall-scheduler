@@ -134,54 +134,65 @@ public sealed class ScheduleStore(Db db)
         var old = ProviderAt(s, scheduleId, facilityId, date);
         if (old == providerId) { s.Commit(); return; }
 
-        if (schedule.Status != ScheduleStatus.History)
+        var follows = schedule.Status != ScheduleStatus.History;
+        if (follows)
         {
             var linked = s.Scalar<long?>("SELECT id FROM facility WHERE covered_with_id = $f", ("$f", facilityId));
             if (linked is not null && old is not null && ProviderAt(s, scheduleId, (int)linked, date) == old)
                 Set(s, schedule, (int)linked, date, old, providerId, changedBy, reason);
-            if (CalendarRules.IsWeekend(date)) FollowOnWeekend(s, schedule, facilityId, date, old, providerId, changedBy, reason);
         }
         Set(s, schedule, facilityId, date, old, providerId, changedBy, reason);
+        if (follows && CalendarRules.IsWeekend(date)) FollowOnWeekend(s, schedule, facilityId, date, old, changedBy, reason);
         s.Commit();
     }
 
     /// <summary>
     /// The weekend-covered facilities' part of <see cref="SetProvider"/> (<see cref="Facility.WeekendWithId"/>), on a
-    /// weekend day, when facility <paramref name="facilityId"/> goes from <paramref name="old"/> to
-    /// <paramref name="providerId"/>:
+    /// weekend day, after facility <paramref name="facilityId"/> (and the facility linked to it) went from
+    /// <paramref name="old"/> to a new provider. Each weekend-covered facility W whose weekend-with facility F, F's
+    /// everyday partner P (its host or the facility linked to it), or fallback B is the edited one, is re-paired:
     /// <list type="bullet">
-    /// <item>a weekend-covered facility it is the weekend-with or fallback facility of follows it, if it had the same
+    /// <item>if F's provider covers F alone (not P too), W gets F's provider, unless they have Cannot at W and B has a
     /// provider;</item>
-    /// <item>when it is the facility linked to a weekend-with facility F, and it gets a no-balancing provider other than
-    /// F's, the weekend-covered facility moves to F's provider (F's provider is now free to take it), unless a
-    /// no-balancing provider covers it.</item>
+    /// <item>otherwise W gets B's provider;</item>
+    /// <item>with neither, W is left alone, unless it had the edited facility's old provider (it was following it),
+    /// in which case it is cleared.</item>
     /// </list>
-    /// The reverse (the linked facility back to F's provider) is left alone: the provider then has three facilities,
-    /// which the score reports, and the user picks the weekend-covered facility's provider or re-solves.
+    /// A no-balancing provider covering W on their own (at neither F nor B) is left in place. Other eligibility (B's
+    /// provider's Cannot, a no-balancing provider's preferences) isn't checked here: the score reports a pairing that
+    /// breaks it.
     /// </summary>
-    private static void FollowOnWeekend(DbSession s, ScheduleRow schedule, int facilityId, DateOnly date, int? old, int? providerId,
+    private static void FollowOnWeekend(DbSession s, ScheduleRow schedule, int facilityId, DateOnly date, int? old,
         string changedBy, string? reason)
     {
         var scheduleId = schedule.Id;
-        if (old is not null)
-        {
-            var followers = s.Query("SELECT id FROM facility WHERE weekend_with_id = $f OR weekend_fallback_id = $f",
-                r => r.Int("id"), ("$f", facilityId));
-            foreach (var w in followers)
-                if (ProviderAt(s, scheduleId, w, date) == old)
-                    Set(s, schedule, w, date, old, providerId, changedBy, reason);
-        }
+        var related = s.Query("""
+            SELECT w.id AS w, w.weekend_with_id AS f, w.weekend_fallback_id AS b,
+                   COALESCE(fw.covered_with_id, (SELECT l.id FROM facility l WHERE l.covered_with_id = fw.id)) AS p
+            FROM facility w JOIN facility fw ON fw.id = w.weekend_with_id
+            """,
+            r => (W: r.Int("w"), F: r.Int("f"), B: r.IntOrNull("b"), P: r.IntOrNull("p")))
+            .Where(t => t.F == facilityId || t.B == facilityId || t.P == facilityId)
+            .ToList();
 
-        if (providerId is null || !IsNoBalancing(s, providerId.Value)) return;
-        var host = (int?)s.Scalar<long?>("SELECT covered_with_id FROM facility WHERE id = $f", ("$f", facilityId));
-        if (host is null || ProviderAt(s, scheduleId, host.Value, date) is not { } atHost || atHost == providerId) return;
-        var weekendCovered = s.Query("SELECT id FROM facility WHERE weekend_with_id = $h", r => r.Int("id"), ("$h", host.Value));
-        foreach (var w in weekendCovered)
+        foreach (var (w, f, b, p) in related)
         {
-            if (ProviderAt(s, scheduleId, w, date) is not { } atW || atW == atHost || IsNoBalancing(s, atW)) continue;
-            Set(s, schedule, w, date, atW, atHost, changedBy, reason);
+            var atW = ProviderAt(s, scheduleId, w, date);
+            if (atW is null) continue; // W needs no coverage, or is left empty for the user
+            var atF = ProviderAt(s, scheduleId, f, date);
+            var atB = b is { } bi ? ProviderAt(s, scheduleId, bi, date) : null;
+            if (IsNoBalancing(s, atW.Value) && atW != atF && atW != atB && atW != old) continue;
+
+            var fAlone = atF is not null && (p is not { } pi || ProviderAt(s, scheduleId, pi, date) != atF);
+            var target = fAlone && (atB is null || !IsCannot(s, atF!.Value, w)) ? atF : atB;
+            if (target is null && atW == old) Set(s, schedule, w, date, atW, null, changedBy, reason);
+            else if (target is not null && target != atW) Set(s, schedule, w, date, atW, target, changedBy, reason);
         }
     }
+
+    private static bool IsCannot(DbSession s, int providerId, int facilityId) =>
+        s.Scalar<long?>("SELECT value FROM facility_preference WHERE provider_id = $p AND facility_id = $f",
+            ("$p", providerId), ("$f", facilityId)) == FacilityPreference.Cannot;
 
     private static bool IsNoBalancing(DbSession s, int providerId) =>
         s.Scalar<long?>("SELECT no_balancing FROM provider WHERE id = $p", ("$p", providerId)) == 1;

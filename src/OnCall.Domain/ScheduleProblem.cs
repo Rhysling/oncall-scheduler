@@ -219,15 +219,18 @@ public sealed class ScheduleProblem
     // ---- Weekend-covered facilities (Facility.WeekendWithId / WeekendFallbackId) ----
     //
     // A weekend-covered facility W names a facility it is covered with on weekend days (its "weekend with", F) and
-    // optionally a fallback (B). On a weekend day W needs coverage and no no-balancing provider covers it
-    // (WeekendCoverOn):
-    //  - if F's provider is covering the facility linked to F (F's "covered with" partner), W has its own provider;
-    //  - else if F needs coverage and its provider may cover W, that provider covers both;
-    //  - else (F closed, or its no-balancing provider isn't allowed at W) B's provider covers both, if B needs
-    //    coverage and its provider may cover W;
+    // optionally a fallback (B). In practice W = SLH, F = AH (SEO is covered with AH every day) and B = MBMC. On a
+    // weekend day W needs coverage and no no-balancing provider covers it (WeekendCoverOn):
+    //  - if F needs coverage and its provider covers F alone (not also F's "covered with" partner: the facility linked
+    //    to it, or its host), and may cover W, that provider covers both;
+    //  - else (F closed, F's provider also covering its partner, or F's provider not allowed at W) B's provider covers
+    //    both, if B needs coverage and its provider may cover W;
     //  - otherwise W has its own provider.
-    // Which case applies depends only on where the no-balancing providers are, so it is settled once they are placed.
-    // A paired day counts once (through F or B), like a linked facility's.
+    // Whether W is paired at all depends only on where the no-balancing providers are, so it is settled once they are
+    // placed: a balanced provider at F who can't cover W passes W to B when B can take it, and is kept off F when B
+    // can't; a balanced provider who can't cover W is kept off B on the days B's provider has to take it. Which
+    // partner W is paired with can also depend on that balanced provider at F. A paired day counts once (through F or
+    // B), like a linked facility's.
 
     private Dictionary<int, Facility>? _facilityById;
 
@@ -281,40 +284,71 @@ public sealed class ScheduleProblem
     /// How weekend-covered facility <paramref name="facilityId"/> is to be covered on <paramref name="date"/>, given
     /// where the no-balancing providers are: <paramref name="noBalancingAt"/> gives the no-balancing provider covering
     /// a facility that day, or null. <see cref="WeekendCover.Own"/> for any other facility or day, or when W needs no
-    /// coverage. See the rules above.
+    /// coverage. See the rules above. <paramref name="providerAt"/> gives any facility's provider that day: with it, a
+    /// balanced provider at F who may not cover W gives <see cref="WeekendCover.Fallback"/> when the fallback can take
+    /// W. Without it (enough to tell paired days from <see cref="WeekendCover.Own"/> ones) that day reads as
+    /// <see cref="WeekendCover.With"/>.
     /// </summary>
-    public WeekendCover WeekendCoverOn(int facilityId, DateOnly date, Func<int, int?> noBalancingAt)
+    public WeekendCover WeekendCoverOn(int facilityId, DateOnly date, Func<int, int?> noBalancingAt,
+        Func<int, int?>? providerAt = null)
     {
         if (!CalendarRules.IsWeekend(date) || WeekendWithOf(facilityId) is not { } with
             || !RequiresCoverage(facilityId, date) || noBalancingAt(facilityId) is not null)
             return WeekendCover.Own;
 
+        var fallbackCan = WeekendFallbackOf(facilityId) is { } fallback && RequiresCoverage(fallback, date)
+            && (noBalancingAt(fallback) is not { } qb || IsEligible(qb, facilityId, date));
         if (RequiresCoverage(with, date))
         {
             var atWith = noBalancingAt(with);
-            // The provider at "with" covers the facility linked to it, unless another no-balancing provider does.
-            if (LinkedOf(with) is { } linked && RequiresCoverage(linked, date)
-                && (noBalancingAt(linked) is not { } atLinked || atLinked == atWith))
-                return WeekendCover.Own;
-            if (atWith is not { } q || IsEligible(q, facilityId, date)) return WeekendCover.With;
+            if (!WithCoversPartner(with, date, atWith, noBalancingAt)
+                && (atWith is not { } q || IsEligible(q, facilityId, date)))
+            {
+                // A balanced provider at F who can't cover W passes it to the fallback, when the fallback can take it.
+                var balancedCannot = atWith is null && providerAt?.Invoke(with) is { } pf && !IsEligible(pf, facilityId, date);
+                return balancedCannot && fallbackCan ? WeekendCover.Fallback : WeekendCover.With;
+            }
         }
-
-        if (WeekendFallbackOf(facilityId) is { } fallback && RequiresCoverage(fallback, date)
-            && (noBalancingAt(fallback) is not { } qb || IsEligible(qb, facilityId, date)))
-            return WeekendCover.Fallback;
-        return WeekendCover.Own;
+        return fallbackCan ? WeekendCover.Fallback : WeekendCover.Own;
     }
 
     /// <summary>
-    /// <see cref="WeekendCoverOn"/> for a schedule (or the no-balancing providers' part of one): the no-balancing
-    /// providers are read from <paramref name="assignments"/>.
+    /// The partner a weekend-with facility shares its provider with every day (<see cref="Facility.CoveredWithId"/>):
+    /// its host when it is linked, or the facility linked to it when it is a host; null when it has none.
+    /// </summary>
+    public int? EverydayPartnerOf(int facilityId) => HostOf(facilityId) ?? LinkedOf(facilityId);
+
+    /// <summary>
+    /// Whether the provider at weekend-with facility <paramref name="with"/> (<paramref name="atWith"/>, the
+    /// no-balancing provider there, or null for a balanced one) also covers its everyday partner on
+    /// <paramref name="date"/>, judged from the no-balancing providers' placements alone (decision 15): a balanced
+    /// provider at a linked facility always covers its host too; the provider at a host covers the facility linked to it
+    /// unless another no-balancing provider does.
+    /// </summary>
+    private bool WithCoversPartner(int with, DateOnly date, int? atWith, Func<int, int?> noBalancingAt)
+    {
+        if (EverydayPartnerOf(with) is not { } partner || !RequiresCoverage(partner, date)) return false;
+        var atPartner = noBalancingAt(partner);
+        return IsLinked(with)
+            ? atWith is null || atPartner == atWith
+            : atPartner is null || atPartner == atWith;
+    }
+
+    /// <summary>
+    /// <see cref="WeekendCoverOn"/> for a schedule (or the no-balancing providers' part of one): the providers are
+    /// read from <paramref name="assignments"/>.
     /// </summary>
     public Func<int, DateOnly, WeekendCover> WeekendCoverFor(IEnumerable<Assignment> assignments)
     {
         var noBalancing = new Dictionary<(int, DateOnly), int>();
+        var any = new Dictionary<(int, DateOnly), int>();
         foreach (var a in assignments)
+        {
+            any.TryAdd((a.FacilityId, a.Date), a.ProviderId);
             if (IsNoBalancing(a.ProviderId)) noBalancing.TryAdd((a.FacilityId, a.Date), a.ProviderId);
-        return (f, d) => WeekendCoverOn(f, d, x => noBalancing.TryGetValue((x, d), out var p) ? p : null);
+        }
+        return (f, d) => WeekendCoverOn(f, d, x => noBalancing.TryGetValue((x, d), out var p) ? p : null,
+            x => any.TryGetValue((x, d), out var p) ? p : null);
     }
 
     /// <summary>
@@ -470,9 +504,9 @@ public sealed class ScheduleProblem
     /// What is wrong with the weekend links (<see cref="Facility.WeekendWithId"/>, <see cref="Facility.WeekendFallbackId"/>)
     /// of a set of facilities, as messages naming the facilities by code; empty when nothing is. The rules keep any
     /// provider to at most two facilities a day: a weekend-covered facility W is not linked to or by another
-    /// ("covered with"); its weekend-with facility is not itself linked to another; its fallback is neither linked nor
-    /// has a facility linked to it; neither is weekend-covered itself; and each facility is named (as weekend-with or
-    /// fallback) by one weekend-covered facility at most.
+    /// ("covered with"); its weekend-with facility may be linked or a host (its provider then takes W only when covering
+    /// it alone); its fallback is neither linked nor has a facility linked to it; neither is weekend-covered itself;
+    /// and each facility is named (as weekend-with or fallback) by one weekend-covered facility at most.
     /// </summary>
     public static IReadOnlyList<string> LinkProblems(IReadOnlyList<FacilityLinks> all)
     {
@@ -505,8 +539,10 @@ public sealed class ScheduleProblem
             foreach (var (id, role) in named.Where(n => n.Id != w.Id && byId.ContainsKey(n.Id)))
             {
                 var other = byId[id];
-                if (other.CoveredWithId is not null)
-                    problems.Add($"{me}: its {role} {other.Code} is itself covered with {Code(other.CoveredWithId.Value)}.");
+                // The weekend-with facility may have an everyday partner: its provider takes W only when covering it
+                // alone. The fallback's provider always takes W, so the fallback may have none.
+                if (role == "weekend fallback" && other.CoveredWithId is not null)
+                    problems.Add($"{me}: its {role} {other.Code} is itself covered with {Code(other.CoveredWithId.Value)}, so its provider may already cover two facilities.");
                 if (role == "weekend fallback" && all.FirstOrDefault(f => f.CoveredWithId == id) is { } l)
                     problems.Add($"{me}: its weekend fallback {other.Code} has {l.Code} covered with it, so its provider may already cover two facilities.");
                 if (other.WeekendWithId is not null || other.WeekendFallbackId is not null)

@@ -15,12 +15,13 @@ public sealed record Provider(int Id, string Name, string ShortName, bool NoBala
 /// </param>
 /// <param name="WeekendWithId">
 /// The facility this one is covered with on weekend days (Fri–Sun), or null. On a weekend day no no-balancing provider
-/// covers this one, the provider at that facility also covers it, unless that provider is covering the facility
-/// covered with theirs. See <see cref="ScheduleProblem.WeekendCoverOn"/>.
+/// covers this one, the provider at that facility also covers it when covering that facility alone (not also its
+/// "covered with" partner). See <see cref="ScheduleProblem.WeekendCoverOn"/>.
 /// </param>
 /// <param name="WeekendFallbackId">
 /// The facility whose provider covers this one on a weekend day the <paramref name="WeekendWithId"/> facility's
-/// provider can't (it is closed, or its no-balancing provider isn't allowed here), or null. Needs
+/// provider can't (it is closed, its provider also covers its partner, or its provider can't cover this one), or
+/// null. Needs
 /// <paramref name="WeekendWithId"/>.
 /// </param>
 public sealed record Facility(int Id, string Name, string Code, int? CoveredWithId = null,

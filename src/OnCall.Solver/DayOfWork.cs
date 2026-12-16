@@ -49,11 +49,15 @@ internal static class DayOfWork
             {
                 var partnerIds = problem.PartnersOf(s, d);
                 var partners = mine.Where(m => partnerIds.Contains(m.Id)).Select(m => m.Var).ToList();
-                // Pairwise, not summed: two of the others may be partners of each other (W and its fallback).
-                // Partners are always facilities without partners themselves (LinkProblems), so this and the
-                // at-most-one above keep every provider-day to one facility or one pair.
+                // Pairwise, not summed: two of the others may be partners of each other (W and its fallback, or W's
+                // weekend-with facility and its host). Every pair that isn't partners either way is forbidden once,
+                // so with the at-most-one above every provider-day is one facility or one pair.
                 foreach (var m in mine.Where(m => m.Id != s && !partnerIds.Contains(m.Id)))
-                    if (m.Id > s || problem.PartnersOf(m.Id, d).Count == 0) model.Add(xs + m.Var <= 1);
+                {
+                    var theirs = problem.PartnersOf(m.Id, d);
+                    if (theirs.Contains(s)) continue;
+                    if (m.Id > s || theirs.Count == 0) model.Add(xs + m.Var <= 1);
+                }
 
                 var guard = GuardOf(s);
                 if (guard is not null)
@@ -107,15 +111,19 @@ internal static class DayOfWork
 
     /// <summary>
     /// The pairing of weekend-covered facility W with its weekend-with facility F (and fallback B) on weekend day d,
-    /// exactly as <see cref="ScheduleProblem.WeekendCoverOn"/> decides it, in linear form. With nbW = 1 when a
-    /// no-balancing provider covers W:
+    /// exactly as <see cref="ScheduleProblem.WeekendCoverOn"/> decides it, in linear form. A provider "can cover W"
+    /// when they have a variable there (balanced) or are allowed there (no-balancing). With nbW = 1 when a no-balancing
+    /// provider covers W, L being F's everyday partner (the facility linked to it, or its host), and bAvail = 1 when B
+    /// needs coverage and no no-balancing provider who can't cover W is at B:
     /// <list type="bullet">
-    /// <item>"with": for each provider p at F who may cover W (any balanced provider; a no-balancing one only where
-    /// allowed): x[p,F] ≤ x[p,W] + nbW + x[p,L], L being the facility linked to F (if p covers it, W has its own provider).
-    /// A balanced provider with no variable at W (Cannot) is thereby kept off F unless nbW or they cover L.</item>
-    /// <item>"F unavailable" u = 1 when F needs no coverage, otherwise Σ x[q,F] ∧ ¬x[q,L] over the no-balancing
-    /// providers q not allowed at W.</item>
-    /// <item>"fallback": for each provider p at B who may cover W: x[p,W] + nbW ≥ x[p,B] + u − 1.</item>
+    /// <item>"with": for each provider p at F who can cover W: x[p,F] ≤ x[p,W] + nbW + x[p,L] (if p covers L too,
+    /// the fallback applies).</item>
+    /// <item>a balanced provider at F who can't cover W passes W to B: x[p,F] ≤ nbW + bAvail + x[p,L], so they are
+    /// kept off F (alone) only when B can't take W.</item>
+    /// <item>"F unavailable" u = 1 when F needs no coverage, otherwise the sum of x[p,F] over the providers who can't
+    /// cover W and of x[p,F] ∧ x[p,L] over the others (exactly one provider covers F).</item>
+    /// <item>"fallback": for each provider p at B who can cover W: x[p,W] + nbW ≥ x[p,B] + u − 1; a balanced provider
+    /// who can't is kept off B when u = 1 (unless nbW).</item>
     /// <item>a balanced provider covers B and W together only when u = 1.</item>
     /// </list>
     /// A balanced provider covering W alone needs no rule of its own: on a paired day one of the rules above already
@@ -127,9 +135,10 @@ internal static class DayOfWork
         if (!problem.RequiresCoverage(w, d)) return;
         BoolVar? X(int p, int f) => x.TryGetValue((p, f, d), out var v) ? v : null;
         void Enforce(Constraint c) { if (guard is not null) c.OnlyEnforceIf(guard); }
-        bool MayCoverW(Provider p) => !p.NoBalancing || problem.IsEligible(p.Id, w, d);
+        bool CanCoverW(Provider p) => p.NoBalancing ? problem.IsEligible(p.Id, w, d) : X(p.Id, w) is not null;
 
         var nbAtW = problem.Providers.Where(q => q.NoBalancing).Select(q => X(q.Id, w)).OfType<BoolVar>().ToList();
+        var nbW = LinearExpr.Sum(nbAtW);
         LinearExpr NbOrMe(Provider p)
         {
             // nbW + x[p,W], without counting a no-balancing p's own variable twice.
@@ -138,8 +147,14 @@ internal static class DayOfWork
             return LinearExpr.Sum(terms);
         }
 
+        var fallback = problem.WeekendFallbackOf(w) is { } fb && problem.RequiresCoverage(fb, d) ? fb : (int?)null;
+        LinearExpr bAvail = fallback is { } bf
+            ? 1 - LinearExpr.Sum(problem.Providers.Where(q => q.NoBalancing && !CanCoverW(q))
+                .Select(q => X(q.Id, bf)).OfType<BoolVar>())
+            : LinearExpr.Constant(0);
+
         var with = problem.WeekendWithOf(w)!.Value;
-        var linked = problem.LinkedOf(with) is { } l && problem.RequiresCoverage(l, d) ? l : (int?)null;
+        var partner = problem.EverydayPartnerOf(with) is { } l && problem.RequiresCoverage(l, d) ? l : (int?)null;
         LinearExpr unavailable;
         if (problem.RequiresCoverage(with, d))
         {
@@ -147,28 +162,37 @@ internal static class DayOfWork
             foreach (var p in problem.Providers)
             {
                 if (X(p.Id, with) is not { } xf) continue;
-                var xl = linked is { } li ? X(p.Id, li) : null;
-                if (MayCoverW(p))
+                var xl = partner is { } li ? X(p.Id, li) : null;
+                if (!CanCoverW(p))
                 {
-                    Enforce(xl is null ? model.Add(xf <= NbOrMe(p)) : model.Add(xf <= NbOrMe(p) + xl));
+                    unavailableTerms.Add(xf);
+                    if (!p.NoBalancing)
+                        Enforce(xl is null ? model.Add(xf <= nbW + bAvail) : model.Add(xf <= nbW + bAvail + xl));
                     continue;
                 }
-                // A no-balancing provider at F who isn't allowed at W: F is unavailable, unless they cover L.
-                if (xl is null) { unavailableTerms.Add(xf); continue; }
-                var u = model.NewBoolVar($"wkunavail_p{p.Id}_f{w}_{d:yyyyMMdd}");
+                Enforce(xl is null ? model.Add(xf <= NbOrMe(p)) : model.Add(xf <= NbOrMe(p) + xl));
+                if (xl is null) continue;
+                // p covers F and its partner: F is unavailable.
+                var u = model.NewBoolVar($"wkboth_p{p.Id}_f{w}_{d:yyyyMMdd}");
                 model.AddImplication(u, xf);
-                model.AddImplication(u, xl.Not());
-                model.AddBoolOr([u, xf.Not(), xl]);
+                model.AddImplication(u, xl);
+                model.AddBoolOr([u, xf.Not(), xl.Not()]);
                 unavailableTerms.Add(u);
             }
             unavailable = LinearExpr.Sum(unavailableTerms);
         }
         else unavailable = LinearExpr.Constant(1);
 
-        if (problem.WeekendFallbackOf(w) is not { } fallback || !problem.RequiresCoverage(fallback, d)) return;
+        if (fallback is not { } b) return;
         foreach (var p in problem.Providers)
         {
-            if (X(p.Id, fallback) is not { } xb || !MayCoverW(p)) continue;
+            if (X(p.Id, b) is not { } xb) continue;
+            if (!CanCoverW(p))
+            {
+                // A no-balancing provider at B who can't cover W leaves W its own provider; a balanced one is kept off.
+                if (!p.NoBalancing) Enforce(model.Add(nbW >= xb + unavailable - 1));
+                continue;
+            }
             Enforce(model.Add(NbOrMe(p) >= xb + unavailable - 1));
             if (!p.NoBalancing && X(p.Id, w) is { } xw)
                 Enforce(model.Add(xb + xw <= 1 + unavailable));

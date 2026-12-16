@@ -73,23 +73,26 @@
 		);
 
 	/**
-	 * Facilities this one may be covered with on weekends: not itself, not linked to another, not covered with
-	 * another on weekends itself, and not already named by another facility. The API checks the rest.
+	 * Facilities this one may be covered with on weekends: not itself, not covered with another on weekends itself,
+	 * and not already named by another facility. It may be covered with another every day (its provider then takes
+	 * this one only when covering it alone). The API checks the rest.
 	 */
 	function weekendWithChoices(selfId: number | null): Facility[] {
 		return data.facilities.filter(
-			(f) =>
-				f.id !== selfId &&
-				f.coveredWithId == null &&
-				f.weekendWithId == null &&
-				!namedForWeekends(f.id, selfId)
+			(f) => f.id !== selfId && f.weekendWithId == null && !namedForWeekends(f.id, selfId)
 		);
 	}
 
-	/** Weekend fallback choices: as above, also without a facility covered with it, and not the first choice. */
+	/**
+	 * Weekend fallback choices: as above, but neither covered with another nor with one covered with it (its
+	 * provider always takes this one), and not the first choice.
+	 */
 	function fallbackChoices(selfId: number | null, withId: number | null): Facility[] {
 		return weekendWithChoices(selfId).filter(
-			(f) => f.id !== withId && !data.facilities.some((o) => o.coveredWithId === f.id)
+			(f) =>
+				f.id !== withId &&
+				f.coveredWithId == null &&
+				!data.facilities.some((o) => o.coveredWithId === f.id)
 		);
 	}
 

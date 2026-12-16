@@ -116,7 +116,7 @@ public static class InfeasibilityExplainer
             var with = facilities[problem.WeekendWithOf(facilityId)!.Value];
             var fallback = problem.WeekendFallbackOf(facilityId) is { } b ? $", or else by the provider covering {facilities[b]}" : "";
             return weekendGuards[facilityId] = Guard(new(ConflictKind.WeekendCoveredWith, null, facilityId, null,
-                $"On weekends {facilities[facilityId]} is covered with {with}: by the provider covering {with}{fallback}, unless a no-balancing provider covers it."));
+                $"On weekends {facilities[facilityId]} is covered with {with}: by the provider covering {with} alone{fallback}, unless a no-balancing provider covers it."));
         }
         var dayLits = DayOfWork.Add(problem, model, x, LinkGuard, WeekendGuard);
 

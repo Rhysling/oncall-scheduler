@@ -17,12 +17,13 @@ public sealed record ProviderInput(string Name, string ShortName, string? Notes,
 /// </param>
 /// <param name="WeekendWithId">
 /// The facility this one is covered with on weekend days (Fri–Sun): unless a no-balancing provider covers this one, the
-/// provider at that facility covers both, except on days that provider covers the facility covered with theirs.
+/// provider at that facility covers both when covering that facility alone (not also its "covered with" partner).
 /// Omitted = none.
 /// </param>
 /// <param name="WeekendFallbackId">
-/// On a weekend day the <paramref name="WeekendWithId"/> facility is closed or has a no-balancing provider not allowed
-/// here, the provider at this facility covers both instead. Omitted = none; needs <paramref name="WeekendWithId"/>.
+/// On a weekend day the <paramref name="WeekendWithId"/> facility is closed, its provider also covers its partner, or
+/// its provider can't cover this one, the provider at this facility covers both instead. Omitted = none;
+/// needs <paramref name="WeekendWithId"/>.
 /// </param>
 public sealed record FacilityInput(string Name, string Code, DateOnly? ActiveFrom, DateOnly? ActiveTo, string? Notes, int? CoveredWithId = null,
     int? WeekendWithId = null, int? WeekendFallbackId = null);
