@@ -241,7 +241,7 @@
 				{#if editing?.id === f.id}
 					<tr class="editing">
 						<td colspan="7">
-							<form class="row form" onsubmit={save}>
+							<form class="stack" onsubmit={save}>
 								<label class="field">Name <input bind:value={editing.name} required /></label>
 								<label class="field">
 									Code <CodeInput bind:value={editing.code} />
@@ -284,9 +284,11 @@
 											</option>{/each}
 									</select>
 								</label>
-								<label class="field grow">Notes <input bind:value={editing.notes} /></label>
-								<button class="primary" type="submit" disabled={busy}>Save</button>
-								<button type="button" onclick={() => (editing = null)}>Cancel</button>
+								<label class="field">Notes <input bind:value={editing.notes} /></label>
+								<div class="row">
+									<button class="primary" type="submit" disabled={busy}>Save</button>
+									<button type="button" onclick={() => (editing = null)}>Cancel</button>
+								</div>
 							</form>
 						</td>
 					</tr>
@@ -407,6 +409,14 @@
 	.grow {
 		flex: 1;
 		min-width: 14rem;
+	}
+
+	/* The inline edit form: one field under another. */
+	.stack {
+		display: flex;
+		flex-direction: column;
+		gap: 0.6rem;
+		max-width: 24rem;
 	}
 
 	tr.editing td {
