@@ -57,7 +57,9 @@ if (await apiIsUp()) {
 	);
 } else {
 	console.log(`[dev] API not running at ${apiUrl}; starting it with dotnet run`);
-	const args = ['run', '--project', 'src/OnCall.Api', '--launch-profile', 'http'];
+	// UseAppHost=false runs the API as `dotnet OnCall.Api.dll` rather than a freshly built, unsigned
+	// OnCall.Api.exe, which Windows Smart App Control blocks.
+	const args = ['run', '--project', 'src/OnCall.Api', '--launch-profile', 'http', '-p:UseAppHost=false'];
 	if (apiUrl !== defaultApiUrl) args.push('--urls', apiUrl);
 	api = spawn('dotnet', args, { cwd: repoDir, stdio: ['ignore', 'pipe', 'pipe'] });
 	prefixLines(api.stdout, process.stdout, '[api] ');
