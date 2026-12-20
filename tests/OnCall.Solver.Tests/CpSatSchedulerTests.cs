@@ -11,13 +11,15 @@ public class CpSatSchedulerTests
     private static readonly DateOnly Feb1 = new(2027, 2, 1);
 
     /// <summary>
+    /// Room for the sample problems to be proven optimal under load. The largest case (seed 5, 15×5) solves in a few
+    /// seconds alone, but xUnit runs the solver test classes in parallel and each solve uses 8 workers, so in a full
+    /// run it took over 20 s and returned <see cref="SolveStatus.Feasible"/>. The solver stops as soon as it proves
+    /// optimality, so the higher limit only costs time when a case would have failed anyway.
+    /// </summary>
+    private static readonly SolverOptions SampleOptions = new(TimeLimitSeconds: 90);
+
+    /// <summary>
     /// The key property: the solver's objective equals the Evaluator's score of the solver's own output.
-    ///
-    /// Known issue: the largest case (seed 5, 15×5) is intermittently flaky under CPU load. xUnit runs the solver
-    /// test classes in parallel and each solve uses 8 workers, so when the machine is oversubscribed that case can
-    /// exceed the 20 s limit and return <see cref="SolveStatus.Feasible"/>, tripping the status assertion at ~20 s.
-    /// It is a time-limit timeout, not a correctness bug (the objective still matches the score); run in isolation
-    /// it solves in a few seconds and passes. Rerun if it fails as part of a loaded suite.
     /// </summary>
     [Theory]
     [InlineData(1, 2027, 1, 8, 3)]
@@ -28,7 +30,7 @@ public class CpSatSchedulerTests
     public void Solution_is_feasible_and_objective_matches_evaluator(int seed, int year, int month, int providers, int facilities)
     {
         var problem = SampleProblemFactory.Create(seed, year, month, providers, facilities);
-        var result = CpSatScheduler.Solve(problem, Options);
+        var result = CpSatScheduler.Solve(problem, SampleOptions);
 
         Assert.Equal(SolveStatus.Optimal, result.Status);
         var eval = Evaluator.Evaluate(problem, result.Assignments);
