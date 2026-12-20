@@ -107,8 +107,8 @@
 	The scheduler’s data is in <strong>oncall.db</strong>. Users, passwords and the snapshots below
 	are in <strong>admin.db</strong>, so restoring a snapshot never changes who can sign in. A
 	snapshot is a copy of oncall.db. Restoring one replaces all scheduler data, after saving the
-	current data as a new snapshot. A snapshot is also saved automatically before an update changes
-	the database.
+	current data as a new snapshot. A snapshot is also saved automatically before a schedule is
+	published and before an update changes the database.
 </p>
 
 {#if error}<p class="error" role="alert">{error}</p>{/if}

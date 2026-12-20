@@ -352,6 +352,10 @@ public class ScheduleWorkflowTests
         Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsync($"/api/schedules/{id}/publish", null)).StatusCode);
         Assert.Equal(HttpStatusCode.Conflict, (await client.DeleteAsync($"/api/schedules/{resolved.ScheduleId}")).StatusCode);
 
+        // A snapshot was saved before the publish; the refused one left none behind.
+        var snapshots = await (await client.GetAsync("/api/db/snapshots")).Read<List<SnapshotRow>>();
+        Assert.Equal(["Before publishing February 2027"], snapshots.Select(s => s.Note));
+
         // Editing the published schedule is audited.
         var feb2 = feb1.AddDays(1);
         var slot = second.Slots.First(s => s.Date == feb2);

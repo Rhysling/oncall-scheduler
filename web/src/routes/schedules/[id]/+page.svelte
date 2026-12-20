@@ -283,7 +283,7 @@
 	function publish() {
 		if (
 			!confirm(
-				`Publish this schedule for ${monthName(ym)}? A published schedule can be edited (with an audit trail) but not deleted or unpublished.`
+				`Publish this schedule for ${monthName(ym)}? A published schedule can be edited (with an audit trail) but not deleted or unpublished. A snapshot of the database is saved first.`
 			)
 		)
 			return;

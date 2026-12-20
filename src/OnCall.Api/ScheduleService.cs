@@ -35,7 +35,7 @@ public sealed record SolveOutcomeDto(
     IReadOnlyList<string> Errors, IReadOnlyList<ConflictDto> Conflicts, string StructuralNote);
 
 /// <summary>Generating, re-solving and scoring schedules.</summary>
-public sealed class ScheduleService(ProblemLoader loader, ScheduleStore schedules, SolverRunStore runs)
+public sealed class ScheduleService(ProblemLoader loader, ScheduleStore schedules, SolverRunStore runs, SnapshotStore snapshots)
 {
     public const double DefaultTimeLimitSeconds = 30;
     public const double MaxTimeLimitSeconds = 120;
@@ -123,14 +123,28 @@ public sealed class ScheduleService(ProblemLoader loader, ScheduleStore schedule
 
     /// <summary>
     /// Publishes a draft, provided it was solved against the history as it is now (see
-    /// <see cref="ScheduleStore.Publish"/>).
+    /// <see cref="ScheduleStore.Publish"/>). First saves a snapshot of oncall.db, "Before publishing January 2027",
+    /// which is deleted again if the publish is refused.
     /// </summary>
     public ScheduleDetailDto Publish(int scheduleId)
     {
         var schedule = schedules.Get(scheduleId)?.Schedule ?? throw new KeyNotFoundException($"No schedule with id {scheduleId}.");
-        schedules.Publish(scheduleId, HistoryBasis.Of(loader.Load(schedule.Year, schedule.Month)));
+        var basis = HistoryBasis.Of(loader.Load(schedule.Year, schedule.Month));
+        var snapshotId = snapshots.Take($"Before publishing {MonthName(schedule.Year, schedule.Month)}");
+        try
+        {
+            schedules.Publish(scheduleId, basis);
+        }
+        catch
+        {
+            snapshots.Delete(snapshotId);
+            throw;
+        }
         return Detail(scheduleId);
     }
+
+    private static string MonthName(int year, int month) =>
+        $"{System.Globalization.CultureInfo.InvariantCulture.DateTimeFormat.GetMonthName(month)} {year}";
 
     private static string? ResolveReason(string? solvedAgainst, string current) =>
         solvedAgainst is null ? "This draft doesn't record the history it was solved against (it was made before that was kept). Re-solve it before publishing."
