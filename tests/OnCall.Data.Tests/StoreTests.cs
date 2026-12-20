@@ -425,6 +425,32 @@ public class HistoryScheduleTests
     }
 
     [Fact]
+    public void A_published_month_gets_no_new_drafts_and_its_older_drafts_are_frozen_but_deletable()
+    {
+        var (t, a, b, f, _) = Seed();
+        using var _t = t;
+        var older = t.Schedules.CreateDraft(2026, 1, [new Assignment(f, Jan10, a)]);
+        var published = t.Schedules.CreateDraft(2026, 1, [new Assignment(f, Jan10, a)]);
+        t.Schedules.Publish(published);
+
+        Assert.Equal(published, t.Schedules.SupersededBy(older));
+        Assert.Null(t.Schedules.SupersededBy(published));
+
+        Assert.Throws<InvalidOperationException>(() => t.Schedules.CreateDraft(2026, 1, []));
+        Assert.Throws<InvalidOperationException>(() => t.Schedules.CopyAsDraft(published));
+        Assert.Throws<InvalidOperationException>(() => t.Schedules.CopyAsDraft(older));
+        Assert.Throws<InvalidOperationException>(() => t.Schedules.SetProvider(older, f, Jan10, b));
+        Assert.Throws<InvalidOperationException>(() => t.Schedules.SetBackup(older, f, Jan10, b));
+        Assert.Throws<InvalidOperationException>(() => t.Schedules.SetPinned(older, f, Jan10, true));
+        Assert.Throws<InvalidOperationException>(() => t.Schedules.Rename(older, "x"));
+        Assert.Equal(a, t.Schedules.Get(older)!.Slots.Single().ProviderId);
+
+        t.Schedules.SetProvider(published, f, Jan10, b); // the published schedule is still edited in place
+        t.Schedules.DeleteDraft(older);
+        Assert.Null(t.Schedules.Get(older));
+    }
+
+    [Fact]
     public void Moving_to_history_needs_a_published_schedule_for_the_current_month_or_earlier()
     {
         var (t, a, _, f, _) = Seed();
@@ -449,13 +475,13 @@ public class HistoryScheduleTests
         using var _t = t;
         t.Schedules.ImportHistory([new Assignment(f, Jan10, a)]);
         var feb = t.Schedules.CreateDraft(2026, 2, []);
+        t.Schedules.CreateDraft(2026, 2, []); // a leftover draft beside the one published doesn't block
         var mar = t.Schedules.CreateDraft(2026, 3, []);
 
         var e = Assert.Throws<InvalidOperationException>(() => t.Schedules.Publish(mar));
         Assert.Contains("2026-02", e.Message);
 
         t.Schedules.Publish(feb);
-        t.Schedules.CreateDraft(2026, 2, []); // a leftover draft beside the published one doesn't block
         t.Schedules.Publish(mar);
 
         var may = t.Schedules.CreateDraft(2026, 5, []); // April has no schedule at all: a gap blocks too
@@ -480,7 +506,6 @@ public class HistoryScheduleTests
         // Once February has a schedule of record, its drafts are no longer used.
         var published = t.Schedules.CreateDraft(2026, 2, [new Assignment(f, new(2026, 2, 1), a)]);
         t.Schedules.Publish(published);
-        t.Schedules.CreateDraft(2026, 2, [new Assignment(f, new(2026, 2, 1), b)]);
         Assert.Empty(t.Schedules.DraftsUsedBefore(2026, 3));
         Assert.Equal([a, a], t.Coverage.CoverageForSolving(new(2026, 1, 1), new(2026, 2, 28)).Select(x => x.ProviderId));
     }
@@ -507,6 +532,7 @@ public class HistoryScheduleTests
         var (t, _, _, _, _) = Seed();
         using var _t = t;
         var oct = t.Schedules.CreateDraft(2026, 10, []);
+        t.Schedules.CreateDraft(2026, 11, []); // a leftover draft in the same month doesn't matter
         var nov = t.Schedules.CreateDraft(2026, 11, []);
         t.Schedules.Publish(oct);
         t.Schedules.Publish(nov);
@@ -515,7 +541,6 @@ public class HistoryScheduleTests
         Assert.Contains("2026-10", e.Message);
 
         t.Schedules.MoveToHistory(oct, Today);
-        t.Schedules.CreateDraft(2026, 11, []); // a draft in the same month doesn't matter
         t.Schedules.MoveToHistory(nov, Today);
     }
 

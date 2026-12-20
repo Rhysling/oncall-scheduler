@@ -352,6 +352,13 @@ public class ScheduleWorkflowTests
         Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsync($"/api/schedules/{id}/publish", null)).StatusCode);
         Assert.Equal(HttpStatusCode.Conflict, (await client.DeleteAsync($"/api/schedules/{resolved.ScheduleId}")).StatusCode);
 
+        // The month now takes no new draft or re-solve; the older draft is frozen, but can be deleted.
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.Post("/api/schedules/generate", new GenerateRequest(2027, 2, 5))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.Post($"/api/schedules/{id}/resolve", new ResolveRequest(5))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.Post($"/api/schedules/{id}/copy", new NameInput(null))).StatusCode);
+        Assert.Equal(resolved.ScheduleId, (await (await client.GetAsync($"/api/schedules/{id}")).Read<ScheduleDetailDto>()).SupersededById);
+        Assert.Null((await (await client.GetAsync($"/api/schedules/{resolved.ScheduleId}")).Read<ScheduleDetailDto>()).SupersededById);
+
         // A snapshot was saved before the publish; the refused one left none behind.
         var snapshots = await (await client.GetAsync("/api/db/snapshots")).Read<List<SnapshotRow>>();
         Assert.Equal(["Before publishing February 2027"], snapshots.Select(s => s.Note));

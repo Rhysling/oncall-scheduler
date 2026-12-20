@@ -73,7 +73,7 @@
 
 <section class="card">
 	<div class="row">
-		<button class="primary" onclick={generate} disabled={solving || history !== undefined}>
+		<button class="primary" onclick={generate} disabled={solving || history !== undefined || published !== undefined}>
 			{solving ? `Solving… ${elapsed} s` : 'Generate a draft'}
 		</button>
 		<label class="row small muted">
@@ -92,7 +92,11 @@
 	<p class="muted small">
 		Uses the current providers, preferences, rules and history. Drafts can be edited, re-solved and
 		compared before one is published.
-		{#if published}This month already has a published schedule; a new draft won't replace it.{/if}
+		{#if published}
+			This month already has a published schedule, so it can't get a new draft. Edit
+			<a href="/schedules/{published.id}">the published schedule</a> instead. Older drafts are read-only
+			and can be deleted.
+		{/if}
 		{#if history}
 			This month is recorded as history, so it can't get a new draft. Edit
 			<a href="/schedules/{history.id}">the Calendar</a> instead.

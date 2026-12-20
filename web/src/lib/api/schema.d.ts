@@ -1105,6 +1105,8 @@ export interface components {
             missingDays: components["schemas"]["FacilityDay"][];
             earlierDrafts: components["schemas"]["ScheduleRow"][];
             resolveReason: null | string;
+            /** Format: int32 */
+            supersededById: null | number;
         };
         ScheduleRow: {
             /** Format: int32 */

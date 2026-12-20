@@ -52,6 +52,8 @@
 	const defaultName = $derived(`${Noun} #${schedule.id}`);
 	/** Published or history: the month's schedule of record, and every change is audited. */
 	const isOfRecord = $derived(schedule.status !== 'Draft');
+	/** A draft left over in a month that has since been published: read-only, can only be deleted. */
+	const frozen = $derived(detail.supersededById != null);
 	/** The current month or earlier: a published schedule for it can be moved to history. */
 	const canMoveToHistory = $derived.by(() => {
 		const now = new Date();
@@ -379,13 +381,13 @@
 		</form>
 	{:else}
 		<h1>{schedule.name ?? defaultName}</h1>
-		<button class="link small" onclick={startRename}>Rename</button>
+		{#if !frozen}<button class="link small" onclick={startRename}>Rename</button>{/if}
 	{/if}
 	<span class="badge" class:ok={isPublished} class:accent={isHistory}>{schedule.status}</span>
 </div>
 
 <div class="row actions">
-	{#if !isHistory}
+	{#if !isHistory && !frozen}
 		<button onclick={resolve} disabled={busy}>
 			{resolving ? `Re-solving… ${elapsed} s` : 'Re-solve (keeps pins)'}
 		</button>
@@ -395,7 +397,7 @@
 		<button
 			class="primary"
 			onclick={publish}
-			disabled={busy || !detail.evaluation?.isFeasible || detail.resolveReason != null}
+			disabled={busy || frozen || !detail.evaluation?.isFeasible || detail.resolveReason != null}
 			title={detail.resolveReason ?? undefined}
 		>
 			Publish
@@ -414,10 +416,17 @@
 {#if error}<p class="error" role="alert">{error}</p>{/if}
 {#if outcome}<SolveOutcomeView {outcome} />{/if}
 
-{#if detail.resolveReason}
+{#if frozen}
+	<p class="notice small">
+		{monthName(ym)} now has a
+		<a href="/schedules/{detail.supersededById}">published schedule</a>, so this draft is read-only.
+		It can't be changed, re-solved, copied or published; it can only be deleted. Edit the published
+		schedule instead.
+	</p>
+{:else if detail.resolveReason}
 	<p class="error small" role="alert">{detail.resolveReason}</p>
 {/if}
-{#if detail.earlierDrafts.length > 0}
+{#if detail.earlierDrafts.length > 0 && !frozen}
 	<p class="notice small">
 		Earlier {detail.earlierDrafts.length === 1 ? 'month' : 'months'} not yet published; this draft is
 		balanced against {detail.earlierDrafts.length === 1 ? 'its' : 'their'} latest
@@ -457,7 +466,7 @@
 			<select
 				aria-label="{f.name}, {shortDate(date)}"
 				value={slot?.providerId ?? ''}
-				disabled={busy}
+				disabled={busy || frozen}
 				onchange={(e) => setProvider(f.id, date, e.currentTarget.value)}
 			>
 				<option value="">— none —</option>
@@ -496,7 +505,7 @@
 					via {via.code}
 				</span>
 			{/if}
-			{#if slot && !isHistory}
+			{#if slot && !isHistory && !frozen}
 				<button
 					class="pin"
 					class:on={slot.pinned}
@@ -533,7 +542,7 @@
 				class="backup"
 				aria-label="Backup for {f.name}, {shortDate(date)}"
 				value={slot.backupProviderId ?? ''}
-				disabled={busy}
+				disabled={busy || frozen}
 				onchange={(e) => setBackup(f.id, date, e.currentTarget.value)}
 			>
 				<option value="">no backup</option>

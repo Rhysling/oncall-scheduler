@@ -39,7 +39,8 @@ public sealed record ImportedMonth(int Year, int Month, int ScheduleId, bool Cre
 /// <summary>
 /// Draft, published and history schedules. Drafts can be edited freely. Publishing makes a draft the month's
 /// schedule of record; a published schedule for the current month or earlier can be moved to history. A month has
-/// at most one schedule of record (published or history), and a month with history gets no new drafts. Every
+/// at most one schedule of record (published or history), and a month with one gets no new drafts; drafts that
+/// predate it are frozen (read-only, deletable). Every
 /// change to a schedule of record is written to the append-only audit trail. Only drafts can be deleted.
 /// </summary>
 public sealed class ScheduleStore(Db db)
@@ -52,7 +53,7 @@ public sealed class ScheduleStore(Db db)
     {
         using var s = db.Open();
         s.Begin();
-        RequireNoHistory(s, year, month);
+        RequireNoRecord(s, year, month);
         var id = (int)s.Insert("INSERT INTO schedule (year, month, name, history_basis) VALUES ($y, $m, $name, $basis)",
             ("$y", year), ("$m", month), ("$name", name), ("$basis", historyBasis));
         foreach (var a in assignments)
@@ -71,7 +72,7 @@ public sealed class ScheduleStore(Db db)
         var source = Get(scheduleId) ?? throw new KeyNotFoundException($"No schedule with id {scheduleId}.");
         using var s = db.Open();
         s.Begin();
-        RequireNoHistory(s, source.Schedule.Year, source.Schedule.Month);
+        RequireNoRecord(s, source.Schedule.Year, source.Schedule.Month);
         var id = (int)s.Insert("""
             INSERT INTO schedule (year, month, name, history_basis)
             SELECT year, month, $name, history_basis FROM schedule WHERE id = $old
@@ -130,6 +131,7 @@ public sealed class ScheduleStore(Db db)
         using var s = db.Open();
         s.Begin();
         var schedule = Header(s, scheduleId);
+        RequireNotSuperseded(s, schedule);
         RequireInMonth(schedule.Year, schedule.Month, date);
         var old = ProviderAt(s, scheduleId, facilityId, date);
         if (old == providerId) { s.Commit(); return; }
@@ -232,6 +234,7 @@ public sealed class ScheduleStore(Db db)
         using var s = db.Open();
         s.Begin();
         var schedule = Header(s, scheduleId);
+        RequireNotSuperseded(s, schedule);
         var slot = s.Query("SELECT backup_provider_id FROM schedule_assignment WHERE schedule_id = $s AND facility_id = $f AND date = $d",
             r => r.IntOrNull("backup_provider_id"), ("$s", scheduleId), ("$f", facilityId), ("$d", date));
         if (slot.Count == 0) throw new InvalidOperationException($"No provider is assigned on {date:yyyy-MM-dd}; assign one before a backup.");
@@ -249,8 +252,10 @@ public sealed class ScheduleStore(Db db)
     public void SetPinned(int scheduleId, int facilityId, DateOnly date, bool pinned)
     {
         using var s = db.Open();
-        if (Header(s, scheduleId).Status == ScheduleStatus.History)
+        var schedule = Header(s, scheduleId);
+        if (schedule.Status == ScheduleStatus.History)
             throw new InvalidOperationException("A history schedule has no pins: it is never re-solved.");
+        RequireNotSuperseded(s, schedule);
         var rows = s.Execute("UPDATE schedule_assignment SET pinned = $pin WHERE schedule_id = $s AND facility_id = $f AND date = $d",
             ("$s", scheduleId), ("$f", facilityId), ("$d", date), ("$pin", pinned));
         if (rows == 0) throw new InvalidOperationException($"No provider is assigned on {date:yyyy-MM-dd} to pin.");
@@ -373,6 +378,7 @@ public sealed class ScheduleStore(Db db)
     public void Rename(int scheduleId, string? name)
     {
         using var s = db.Open();
+        RequireNotSuperseded(s, Header(s, scheduleId));
         ReferenceStore.RequireOne(s.Execute("UPDATE schedule SET name = $n WHERE id = $id", ("$id", scheduleId), ("$n", name)), "schedule", scheduleId);
     }
 
@@ -411,6 +417,35 @@ public sealed class ScheduleStore(Db db)
         var id = s.Scalar<long?>("SELECT id FROM schedule WHERE year = $y AND month = $m AND status = 'History'", ("$y", year), ("$m", month));
         if (id is not null)
             throw new InvalidOperationException($"{year}-{month:00} is recorded as history (schedule id {id}); it can't get a new draft or be published.");
+    }
+
+    /// <summary>A month with a schedule of record (published or history) gets no new drafts: its schedule is edited in place.</summary>
+    private static void RequireNoRecord(DbSession s, int year, int month)
+    {
+        RequireNoHistory(s, year, month);
+        if (OfRecordId(s, year, month) is { } id)
+            throw new InvalidOperationException($"{year}-{month:00} already has a published schedule (id {id}); it can't get a new draft. Edit that schedule instead.");
+    }
+
+    /// <summary>
+    /// The id of the published or history schedule that makes this draft pointless, if the month has one: a draft
+    /// left over from before the month was published. It can only be deleted. Null for a schedule of record, and for
+    /// a draft in a month with none.
+    /// </summary>
+    public int? SupersededBy(int scheduleId)
+    {
+        using var s = db.Open();
+        return SupersededBy(s, Header(s, scheduleId));
+    }
+
+    private static int? SupersededBy(DbSession s, ScheduleRow schedule) =>
+        schedule.Status == ScheduleStatus.Draft ? OfRecordId(s, schedule.Year, schedule.Month) : null;
+
+    private static void RequireNotSuperseded(DbSession s, ScheduleRow schedule)
+    {
+        if (SupersededBy(s, schedule) is { } id)
+            throw new InvalidOperationException(
+                $"{schedule.Year}-{schedule.Month:00} already has a published schedule (id {id}), so this draft is read-only; it can only be deleted. Edit the published schedule instead.");
     }
 
     /// <summary>

@@ -25,9 +25,7 @@ public class HistoryBasisTests
         Changed(); // the draft used is edited
 
         t.Schedules.Publish(latest);
-        Unchanged(); // the same draft, now published
-        t.Schedules.CreateDraft(2026, 1, [new Assignment(f, jan10, a)]);
-        Unchanged(); // a draft beside the schedule of record isn't used
+        Unchanged(); // the same draft, now published; the older drafts beside it aren't used
         t.Schedules.MoveToHistory(latest, new DateOnly(2026, 2, 1));
         Unchanged(); // same coverage, another status
 

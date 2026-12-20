@@ -22,9 +22,11 @@ public sealed record FacilityDay(int FacilityId, DateOnly Date);
 /// For a draft only (empty or null otherwise): EarlierDrafts are the drafts that stand in for earlier months with
 /// no published or history schedule (each month's latest draft), as the history is now; ResolveReason, when set,
 /// says why the draft must be re-solved before it can be published (the history it was solved against has changed).
+/// SupersededById, for a draft in a month that now has a published or history schedule, is that schedule's id: the
+/// draft is then read-only and can only be deleted.
 /// </summary>
 public sealed record ScheduleDetailDto(ScheduleRow Schedule, IReadOnlyList<SlotDto> Slots, EvaluationDto? Evaluation,
-    IReadOnlyList<FacilityDay> MissingDays, IReadOnlyList<ScheduleRow> EarlierDrafts, string? ResolveReason);
+    IReadOnlyList<FacilityDay> MissingDays, IReadOnlyList<ScheduleRow> EarlierDrafts, string? ResolveReason, int? SupersededById = null);
 
 public sealed record ConflictDto(string Summary, IReadOnlyList<ConflictItemDto> Items);
 
@@ -60,8 +62,10 @@ public sealed class ScheduleService(ProblemLoader loader, ScheduleStore schedule
             (year, month) = (source.Schedule.Year, source.Schedule.Month);
         }
         if (year is < 2000 or > 2100 || month is < 1 or > 12) throw new ArgumentException($"{year}-{month:00} is not a valid month.");
-        if (schedules.GetOfRecord(year, month)?.Schedule is { Status: ScheduleStatus.History } history)
-            throw new InvalidOperationException($"{year}-{month:00} is recorded as history (schedule id {history.Id}); it can't get a new draft.");
+        if (schedules.GetOfRecord(year, month)?.Schedule is { } record)
+            throw new InvalidOperationException(record.Status == ScheduleStatus.History
+                ? $"{year}-{month:00} is recorded as history (schedule id {record.Id}); it can't get a new draft."
+                : $"{year}-{month:00} already has a published schedule (id {record.Id}); it can't get a new draft or be re-solved. Edit that schedule instead.");
         if (schedules.EmptyMonthsBefore(year, month) is { Count: > 0 } empty)
             throw new InvalidOperationException(
                 $"Every earlier month needs a schedule (at least a draft) before {year}-{month:00} can be generated; {string.Join(", ", empty)} {(empty.Count == 1 ? "has" : "have")} none.");
@@ -118,7 +122,8 @@ public sealed class ScheduleService(ProblemLoader loader, ScheduleStore schedule
             new EvaluationDto(evaluation.TotalCost, evaluation.IsFeasible, evaluation.CostByRule, evaluation.Costs, evaluation.Violations, backups),
             [],
             isDraft ? schedules.DraftsUsedBefore(year, month) : [],
-            isDraft ? ResolveReason(schedules.HistoryBasisOf(scheduleId), HistoryBasis.Of(problem)) : null);
+            isDraft ? ResolveReason(schedules.HistoryBasisOf(scheduleId), HistoryBasis.Of(problem)) : null,
+            schedules.SupersededBy(scheduleId));
     }
 
     /// <summary>
