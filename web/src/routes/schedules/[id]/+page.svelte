@@ -387,7 +387,7 @@
 </div>
 
 <div class="row actions">
-	{#if !isHistory && !frozen}
+	{#if !isOfRecord && !frozen}
 		<button onclick={resolve} disabled={busy}>
 			{resolving ? `Re-solving… ${elapsed} s` : 'Re-solve (keeps pins)'}
 		</button>
@@ -554,57 +554,92 @@
 	{/if}
 {/snippet}
 
-<div class="layout">
-	{#if phone.current}
-		{#key gridVersion}
-			<ol class="day-cards">
-				{#each days as date (date)}
-					<li class:weekend={isWeekend(date)} class:holiday={holidays.has(date)}>
-						<h3>
-							{dayLabel(date)}
-							{#if holidays.has(date)}<span class="holiday-name">{holidays.get(date)}</span>{/if}
-						</h3>
-						{#each facilities as f (f.id)}
-							<div class="slot {slotClass(f.id, date)}">
-								<span class="code" title={f.name}>{f.code}</span>
-								<div>{@render slotCell(f, date)}</div>
-							</div>
-						{/each}
-					</li>
-				{/each}
-			</ol>
-		{/key}
-	{:else}
-		<div class="grid-wrap" use:fitToWindow>
-			{#key gridVersion}
-				<table class="grid">
-					<thead>
+{#snippet auditTrail()}
+	{#if data.audit.length > 0}
+		<h2>Audit trail</h2>
+		<div class="table-scroll">
+			<table class="small">
+				<thead>
+					<tr>
+						<th>When</th><th>By</th><th>Day</th><th>Facility</th><th>Change</th><th>Reason</th>
+					</tr>
+				</thead>
+				<tbody>
+					{#each data.audit as a (a.id)}
 						<tr>
-							<th>Day</th>
-							{#each facilities as f (f.id)}<th>
-									{f.name} <span class="code">{f.code}</span>
-								</th>{/each}
+							<td>{new Date(a.changedAt).toLocaleString()}</td>
+							<td>{a.changedBy}</td>
+							<td>{a.date ? shortDate(a.date) : ''}</td>
+							<td>
+								{a.facilityId == null
+									? ''
+									: (data.facilities.find((f) => f.id === a.facilityId)?.name ??
+										`#${a.facilityId}`)}
+							</td>
+							<td>{auditChange(a)}</td>
+							<td>{a.reason ?? ''}</td>
 						</tr>
-					</thead>
-					<tbody>
-						{#each days as date (date)}
-							<tr class:weekend={isWeekend(date)} class:holiday={holidays.has(date)}>
-								<th scope="row" class="day">
-									{dayLabel(date)}
-									{#if holidays.has(date)}<div class="small holiday-name">
-											{holidays.get(date)}
-										</div>{/if}
-								</th>
-								{#each facilities as f (f.id)}
-									<td class={slotClass(f.id, date)}>{@render slotCell(f, date)}</td>
-								{/each}
-							</tr>
-						{/each}
-					</tbody>
-				</table>
-			{/key}
+					{/each}
+				</tbody>
+			</table>
 		</div>
 	{/if}
+{/snippet}
+
+<div class="layout">
+	<div class="main">
+		{#if phone.current}
+			{#key gridVersion}
+				<ol class="day-cards">
+					{#each days as date (date)}
+						<li class:weekend={isWeekend(date)} class:holiday={holidays.has(date)}>
+							<h3>
+								{dayLabel(date)}
+								{#if holidays.has(date)}<span class="holiday-name">{holidays.get(date)}</span>{/if}
+							</h3>
+							{#each facilities as f (f.id)}
+								<div class="slot {slotClass(f.id, date)}">
+									<span class="code" title={f.name}>{f.code}</span>
+									<div>{@render slotCell(f, date)}</div>
+								</div>
+							{/each}
+						</li>
+					{/each}
+				</ol>
+			{/key}
+		{:else}
+			<div class="grid-wrap" use:fitToWindow>
+				{#key gridVersion}
+					<table class="grid">
+						<thead>
+							<tr>
+								<th>Day</th>
+								{#each facilities as f (f.id)}<th>
+										{f.name} <span class="code">{f.code}</span>
+									</th>{/each}
+							</tr>
+						</thead>
+						<tbody>
+							{#each days as date (date)}
+								<tr class:weekend={isWeekend(date)} class:holiday={holidays.has(date)}>
+									<th scope="row" class="day">
+										{dayLabel(date)}
+										{#if holidays.has(date)}<div class="small holiday-name">
+												{holidays.get(date)}
+											</div>{/if}
+									</th>
+									{#each facilities as f (f.id)}
+										<td class={slotClass(f.id, date)}>{@render slotCell(f, date)}</td>
+									{/each}
+								</tr>
+							{/each}
+						</tbody>
+					</table>
+				{/key}
+			</div>
+		{/if}
+		{#if !phone.current}{@render auditTrail()}{/if}
+	</div>
 
 	<aside>
 		{#if isHistory}
@@ -719,31 +754,8 @@
 	</aside>
 </div>
 
-{#if data.audit.length > 0}
-	<h2>Audit trail</h2>
-	<div class="table-scroll">
-		<table class="small">
-			<thead>
-				<tr><th>When</th><th>By</th><th>Day</th><th>Facility</th><th>Change</th><th>Reason</th></tr>
-			</thead>
-			<tbody>
-				{#each data.audit as a (a.id)}
-					<tr>
-						<td>{new Date(a.changedAt).toLocaleString()}</td>
-						<td>{a.changedBy}</td>
-						<td>{a.date ? shortDate(a.date) : ''}</td>
-						<td>
-							{a.facilityId == null
-								? ''
-								: (data.facilities.find((f) => f.id === a.facilityId)?.name ?? `#${a.facilityId}`)}
-						</td>
-						<td>{auditChange(a)}</td>
-						<td>{a.reason ?? ''}</td>
-					</tr>
-				{/each}
-			</tbody>
-		</table>
-	</div>
+{#if phone.current}
+	{@render auditTrail()}
 {/if}
 
 <style>
@@ -753,6 +765,10 @@
 
 	.actions {
 		margin: 0.75rem 0 1rem;
+	}
+
+	.main {
+		min-width: 0;
 	}
 
 	.layout {
